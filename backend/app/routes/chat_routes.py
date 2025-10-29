@@ -6,6 +6,9 @@ from pydantic import BaseModel
 from typing import Optional, Dict, Any
 from app.agents.synthetic_agent import process_user_message, stream_agent
 from app.memory.session_memory import session_manager
+from app.services.file_manager import file_manager
+from app.db.repositories import dataset_repo, job_repo
+from app.db.models import ChatRequest, ChatResponse, DatasetResponse, JobResponse
 import logging
 import os
 import asyncio
@@ -162,6 +165,49 @@ async def reset_session(session_id: str):
         logger.error(f"Reset session error: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
+@router.post("/generate-direct")
+async def generate_direct(
+    num_rows: int = 100,
+    domain: str = "general",
+    session_id: str = "test",
+    model_type: str = "gaussian_copula"
+):
+    """Direct SDV generation endpoint for testing (bypasses agent)"""
+    try:
+        from app.tools.sdv_tool import SyntheticDataTool
+        import json
+        
+        # Create simple schema for testing
+        schema = {
+            "columns": ["id", "value", "category"],
+            "types": ["int", "float", "str"],
+            "constraints": {
+                "id": {"min": 1, "max": 10000},
+                "value": {"min": 0.0, "max": 100.0},
+                "category": {"categories": ["A", "B", "C", "D"]}
+            }
+        }
+        
+        # Prepare tool input
+        tool_input = json.dumps({
+            "schema": schema,
+            "num_rows": num_rows,
+            "model_type": model_type,
+            "domain": domain,
+            "session_id": session_id,
+            "mode": "sync"
+        })
+        
+        # Call tool directly
+        tool = SyntheticDataTool()
+        result = tool._run(tool_input)
+        
+        return {"status": "success", "result": json.loads(result)}
+        
+    except Exception as e:
+        logger.error(f"Direct generation failed: {e}")
+        return {"status": "error", "message": str(e)}
+
 @router.get("/health")
 async def health_check():
     """Health check endpoint"""
@@ -172,8 +218,83 @@ async def health_check():
     }
 
 
-@router.get("/tasks/{task_id}")
-async def get_task_status(task_id: str):
-    """Poll background task status/results."""
-    return get_task(task_id)
+@router.get("/jobs/{job_id}")
+async def get_job_status(job_id: str):
+    """Get generation job status and results"""
+    try:
+        job = job_repo.get_job_by_id(job_id)
+        if not job:
+            raise HTTPException(status_code=404, detail="Job not found")
+        
+        return JobResponse(**job)
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Get job status error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@router.get("/datasets/{session_id}")
+async def get_session_datasets(session_id: str):
+    """Get all datasets for a session"""
+    try:
+        datasets = dataset_repo.get_session_datasets(session_id)
+        
+        return [DatasetResponse(**dataset) for dataset in datasets]
+        
+    except Exception as e:
+        logger.error(f"Get session datasets error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@router.get("/datasets/{session_id}/last")
+async def get_last_dataset(session_id: str):
+    """Get the most recent dataset for a session"""
+    try:
+        dataset = dataset_repo.get_last_dataset(session_id)
+        if not dataset:
+            raise HTTPException(status_code=404, detail="No datasets found for session")
+        
+        return DatasetResponse(**dataset)
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Get last dataset error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@router.get("/datasets/{dataset_id}/details")
+async def get_dataset_details(dataset_id: str):
+    """Get detailed information about a specific dataset"""
+    try:
+        dataset = dataset_repo.get_dataset_by_id(dataset_id)
+        if not dataset:
+            raise HTTPException(status_code=404, detail="Dataset not found")
+        
+        return DatasetResponse(**dataset)
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Get dataset details error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@router.get("/history/{session_id}")
+async def get_chat_history(session_id: str, limit: int = 50):
+    """Get full chat history for a session"""
+    try:
+        history = session_manager.get_chat_history(session_id)
+        
+        # Limit results
+        if limit and len(history) > limit:
+            history = history[-limit:]
+        
+        return {
+            "session_id": session_id,
+            "message_count": len(history),
+            "messages": history
+        }
+        
+    except Exception as e:
+        logger.error(f"Get chat history error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
 

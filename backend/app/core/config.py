@@ -2,11 +2,14 @@
 Configuration management for LangChain + SDV Agent
 """
 import os
+import logging
 from typing import Optional
 from dotenv import load_dotenv
 
 # Load environment from .env if present
 load_dotenv()
+
+logger = logging.getLogger(__name__)
 
 # OpenAI Configuration
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY")
@@ -31,11 +34,34 @@ MEMORY_PERSIST = os.getenv("MEMORY_PERSIST", "true").lower() == "true"
 # Visualization Configuration
 VISUALS_DIR = os.getenv("VISUALS_DIR", "./visuals")
 
-# API Configuration
-BACKEND_URL = os.getenv("BACKEND_URL", "http://localhost:8000")
-FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:3000")
+# File Upload Configuration
+UPLOAD_DIR = os.getenv("UPLOAD_DIR", "./uploads")
+
+# Supabase Configuration
+SUPABASE_URL = os.getenv("SUPABASE_URL")
+SUPABASE_KEY = os.getenv("SUPABASE_KEY")
+
+# Validate Supabase credentials
+def validate_supabase_credentials():
+    """Validate that Supabase credentials are properly configured"""
+    if not SUPABASE_URL or SUPABASE_URL == "https://your-project-ref.supabase.co":
+        logger.error("❌ SUPABASE_URL is not configured!")
+        logger.error("   Please update your .env file with your actual Supabase URL")
+        return False
+    
+    if not SUPABASE_KEY or SUPABASE_KEY == "your-anon-key-here":
+        logger.error("❌ SUPABASE_KEY is not configured!")
+        logger.error("   Please update your .env file with your actual Supabase key")
+        return False
+    
+    return True
 
 # Create directories if they don't exist
 os.makedirs(SDV_OUTPUT_DIR, exist_ok=True)
 os.makedirs(VISUALS_DIR, exist_ok=True)
+os.makedirs(UPLOAD_DIR, exist_ok=True)
+
+# API Configuration
+BACKEND_URL = os.getenv("BACKEND_URL", "http://localhost:8000")
+FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:3000")
 

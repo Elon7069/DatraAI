@@ -13,7 +13,8 @@ from pydantic import BaseModel
 import numpy as np
 import json
 from datetime import datetime
-
+from app.services.file_manager import file_manager
+from app.db.repositories import dataset_repo
 
 # Setup logging
 logging.basicConfig(
@@ -129,6 +130,50 @@ async def parse_pipeline(pipeline: Pipeline):
 
 
 logger.info("SynthGen API initialized")
+
+@app.post("/upload")
+async def upload_dataset(
+    file: UploadFile = File(...),
+    session_id: str = Form(...)
+):
+    """
+    Upload a dataset file for synthetic data generation
+    
+    Parameters:
+    - file: CSV/Excel/JSON file to upload
+    - session_id: Session identifier
+    
+    Returns:
+    - JSON with dataset metadata and ID
+    """
+    try:
+        if not file.filename:
+            return JSONResponse(status_code=400, content={"detail": "No file provided"})
+        
+        # Read file content
+        contents = await file.read()
+        
+        # Upload using file manager
+        result = file_manager.upload_dataset(contents, file.filename, session_id)
+        
+        logger.info(f"Uploaded dataset {file.filename} for session {session_id}")
+        
+        return {
+            "status": "success",
+            "message": f"Dataset '{file.filename}' uploaded successfully",
+            "dataset_id": result["dataset_id"],
+            "filename": result["filename"],
+            "row_count": result["row_count"],
+            "column_count": result["column_count"],
+            "schema": result["schema"]
+        }
+        
+    except Exception as e:
+        logger.error(f"Upload failed: {e}")
+        return JSONResponse(status_code=500, content={
+            "detail": f"Upload failed: {str(e)}",
+            "error_type": type(e).__name__
+        })
 
 @app.get("/")
 async def root():

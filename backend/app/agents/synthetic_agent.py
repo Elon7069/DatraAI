@@ -1,9 +1,22 @@
 """
 Synthetic Data Agent - Main LangChain agent orchestrating SDV generation
 """
-from langchain.agents import AgentExecutor, create_structured_chat_agent
-from langchain.prompts import ChatPromptTemplate, MessagesPlaceholder
-from langchain.tools import Tool
+try:
+    from langchain.agents import AgentExecutor, create_structured_chat_agent
+    from langchain.prompts import ChatPromptTemplate, MessagesPlaceholder
+    from langchain.tools import Tool
+except ImportError:
+    # Fallback for newer langchain versions
+    from langchain.agents import AgentExecutor
+    from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
+    from langchain_core.tools import Tool
+    # Create a simple agent executor without structured chat
+    def create_structured_chat_agent(llm, tools, prompt):
+        return AgentExecutor.from_agent_and_tools(
+            agent=llm,
+            tools=tools,
+            verbose=True
+        )
 from app.core.llm_setup import (
     get_conversational_llm,
     get_llm_with_fallback,
@@ -11,6 +24,9 @@ from app.core.llm_setup import (
 )
 from app.tools.sdv_tool import SyntheticDataTool
 from app.tools.visualization_tool import VisualizationTool
+from app.tools.schema_analyzer import schema_analyzer
+from app.tools.quality_comparison import quality_comparison
+from app.chains.intent_classifier import classify_intent, needs_clarification, generate_clarification_question
 from app.memory.session_memory import session_manager
 from app.chains.schema_reasoning_chain import infer_schema_from_prompt
 import json
@@ -27,9 +43,15 @@ Responsibilities:
 - Ask clarifying questions if the prompt lacks schema, constraints, or row count.
 - Choose the correct SDV model (CTGAN, CopulaGAN, GaussianCopula) automatically based on domain, complexity, and scale.
 - If no dataset is provided, infer a realistic schema from domain context.
-- Call internal tools (generate_synthetic_data, visualize_data) to actually perform tasks.
+- Call internal tools (generate_synthetic_data, analyze_dataset_schema, compare_data_quality, visualize_data) to actually perform tasks.
 - Return a brief explanation of choices and a structured output.
-- Maintain conversation context for iterative tasks (e.g., “generate 10k more”).
+- Maintain conversation context for iterative tasks (e.g., "generate 10k more").
+
+Available Tools:
+1. generate_synthetic_data: Generate synthetic data using SDV models
+2. analyze_dataset_schema: Analyze uploaded datasets and recommend optimal models
+3. compare_data_quality: Compare real vs synthetic data quality
+4. visualize_data: Create charts and visualizations
 
 Intelligent Model Selection:
 When choosing an SDV model, consider:
@@ -48,7 +70,15 @@ Decision Process:
 4. Select the SDV model automatically based on the above.
 5. Call generate_synthetic_data with complete JSON (schema, num_rows, model_type, optional reference data).
 6. Briefly justify the model choice in the response and offer next steps (e.g., visualization).
-"""
+
+Conversational Examples:
+- "Generate 5k healthcare records similar to my last upload" → Use reference_dataset_id from session
+- "What's the best model for this data?" → Use analyze_dataset_schema tool
+- "How good is this synthetic data?" → Use compare_data_quality tool
+- "Show me charts of the generated data" → Use visualize_data tool
+- "Generate more like this but with 10k rows" → Use previous context and increase num_rows
+
+Always be conversational, helpful, and provide clear explanations of your choices."""
 
 def create_synthetic_agent(session_id: str) -> AgentExecutor:
     """
@@ -73,7 +103,7 @@ def create_synthetic_agent(session_id: str) -> AgentExecutor:
     sdv_tool = SyntheticDataTool()
     viz_tool = VisualizationTool()
     
-    tools = [sdv_tool, viz_tool]
+    tools = [sdv_tool, viz_tool, schema_analyzer, quality_comparison]
     
     # Create prompt template
     prompt = ChatPromptTemplate.from_messages([
@@ -96,9 +126,9 @@ def create_synthetic_agent(session_id: str) -> AgentExecutor:
         tools=tools,
         memory=memory,
         verbose=True,
-        max_iterations=5,
-        handle_parsing_errors=True,
-        return_intermediate_steps=False
+        return_intermediate_steps=True,  # Show all steps
+        max_iterations=10,
+        handle_parsing_errors="Check your tool input formatting. Use proper JSON format for tool parameters."
     )
     
     logger.info(f"Agent created for session: {session_id}")
@@ -138,7 +168,7 @@ async def stream_agent(session_id: str, user_message: str, callback_handler) -> 
 
 def process_user_message(session_id: str, user_message: str) -> dict:
     """
-    Process user message through the agent
+    Process user message through the agent with intent classification and persistence
     
     Args:
         session_id: Session identifier
@@ -148,24 +178,36 @@ def process_user_message(session_id: str, user_message: str) -> dict:
         Dictionary with response and metadata
     """
     try:
-        # Get session context
-        context = session_manager.get_context(session_id)
+        # Save user message to database
+        session_manager.save_message_to_db(session_id, "user", user_message)
         
-        # Extract intent and parameters from message
-        intent = extract_intent(user_message)
+        # Get session context for intent classification
+        session_context = session_manager.get_session_context_for_intent(session_id)
         
-        # Check if we need to infer schema
+        # Classify user intent
+        intent = classify_intent(user_message, session_context)
+        
+        # Check if clarification is needed
+        if needs_clarification(intent):
+            clarification = generate_clarification_question(intent)
+            session_manager.save_message_to_db(session_id, "assistant", clarification)
+            return {
+                "response": clarification,
+                "metadata": {"intent": intent, "clarification_needed": True},
+                "session_id": session_id
+            }
+        
+        # Handle different intents
         if intent["action"] == "generate":
-            if not context.get("last_schema"):
+            # Check if we need to infer schema
+            context = session_manager.get_context(session_id)
+            if not context.get("last_schema") and not intent.get("dataset_reference"):
                 try:
-                    schema = infer_schema_from_prompt(user_message)
+                    schema = infer_schema_from_prompt(user_message, intent.get("domain", "general"))
                     context["last_schema"] = schema
-                    # track domain if present
-                    if isinstance(schema, dict) and schema.get("domain"):
-                        context["domain"] = schema.get("domain")
                     session_manager.update_context(session_id, {
                         "last_schema": schema,
-                        "domain": context.get("domain")
+                        "domain": intent.get("domain", "general")
                     })
                     logger.info(f"Inferred schema: {schema.get('description', 'n/a')}")
                 except Exception as e:
@@ -174,36 +216,55 @@ def process_user_message(session_id: str, user_message: str) -> dict:
         # Create agent
         agent = create_synthetic_agent(session_id)
         
-        # Add context to message if available
+        # Enhance message with context
         enhanced_message = user_message
+        context = session_manager.get_context(session_id)
+        
+        # Add dataset reference if needed
+        if intent.get("dataset_reference") == "last upload":
+            last_dataset = session_manager.get_last_dataset(session_id)
+            if last_dataset:
+                enhanced_message += f"\n\n[Context: Use dataset_id '{last_dataset['id']}' as reference]"
+                session_manager.update_context(session_id, {
+                    "last_dataset_id": last_dataset["id"],
+                    "last_dataset_path": last_dataset["file_path"]
+                })
+        
+        # Add session context
         if context.get("last_schema"):
             enhanced_message += f"\n\n[Context: Domain={context.get('domain', 'general')}, Schema columns={context['last_schema'].get('columns')}]"
         
-        # Guardrails for very large jobs
+        # Add session_id to context so tools can access it
+        enhanced_message += f"\n\n[Session ID: {session_id}]"
+        
+        # Guardrails for large jobs
         if intent.get("num_rows") and intent["num_rows"] >= 5000:
             enhanced_message += (
-                "\n\n[Guidance: If generating >=5000 rows, first offer a fast 500-row preview "
-                "using gaussian_copula, then queue the full job in background by calling "
-                "generate_synthetic_data with {\"mode\": \"async\"}. Prefer faster models unless the domain "
-                "is privacy-sensitive requiring CTGAN.]"
+                "\n\n[Guidance: For large datasets (>=5000 rows), consider using gaussian_copula for faster generation "
+                "or async mode for background processing]"
             )
         
         # Run agent
-        # Non-blocking guardrails: nudge the agent to prefer faster models for large samples
-        result = agent.invoke({"input": enhanced_message + "\n\n[Note: prefer faster generation if sample size is large]"})
+        result = agent.invoke({"input": enhanced_message})
         
         # Extract response
         response_text = result.get("output", "I'm not sure how to help with that.")
         
         # Parse any file paths or data from response
         metadata = extract_metadata_from_response(response_text)
+        metadata["intent"] = intent
         
         # Update context if generation happened
         if "file_path" in metadata:
             session_manager.update_context(session_id, {
                 "last_dataset_path": metadata["file_path"],
-                "last_num_rows": intent.get("num_rows")
+                "last_dataset_id": metadata.get("dataset_id"),
+                "last_num_rows": intent.get("num_rows"),
+                "last_model": metadata.get("model_used")
             })
+        
+        # Save assistant response to database
+        session_manager.save_message_to_db(session_id, "assistant", response_text, metadata)
         
         return {
             "response": response_text,
@@ -213,8 +274,10 @@ def process_user_message(session_id: str, user_message: str) -> dict:
         
     except Exception as e:
         logger.error(f"Agent processing failed: {e}", exc_info=True)
+        error_response = f"I encountered an error: {str(e)}. Could you rephrase your request?"
+        session_manager.save_message_to_db(session_id, "assistant", error_response, {"error": str(e)})
         return {
-            "response": f"I encountered an error: {str(e)}. Could you rephrase your request?",
+            "response": error_response,
             "metadata": {"error": str(e)},
             "session_id": session_id
         }
@@ -254,7 +317,7 @@ def extract_intent(message: str) -> dict:
     return intent
 
 def extract_metadata_from_response(response: str) -> dict:
-    """Extract metadata (file paths, stats) from agent response"""
+    """Extract metadata (file paths, dataset IDs, stats) from agent response"""
     metadata = {}
     
     # Extract file path
@@ -262,10 +325,20 @@ def extract_metadata_from_response(response: str) -> dict:
     if path_match:
         metadata["file_path"] = path_match.group(1)
     
+    # Extract dataset ID
+    dataset_id_match = re.search(r'"dataset_id":\s*"([a-f0-9\-]+)"', response)
+    if dataset_id_match:
+        metadata["dataset_id"] = dataset_id_match.group(1)
+    
     # Extract visualization paths
     vis_match = re.search(r"([\/\w\-_.]+\.png)", response)
     if vis_match:
         metadata["visualization_path"] = vis_match.group(1)
+    
+    # Extract model used
+    model_match = re.search(r'"model_used":\s*"([^"]+)"', response)
+    if model_match:
+        metadata["model_used"] = model_match.group(1)
     
     return metadata
 

@@ -16,3 +16,6 @@ matplotlib
 seaborn
 plotly
 sse-starlette
+supabase-py
+scipy
+numpy
