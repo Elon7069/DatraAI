@@ -21,7 +21,7 @@ class DatasetUpload(BaseModel):
     session_id: str = Field(description="Session identifier")
     filename: str = Field(description="Original filename")
     file_path: str = Field(description="Path to stored file")
-    schema_json: Optional[Dict[str, Any]] = Field(default=None, description="Detected schema")
+    schema_json: Optional[Dict[str, Any]] = Field(default=None, description="Detected schema", alias="schemaJson")
     row_count: int = Field(description="Number of rows in dataset")
     column_count: int = Field(description="Number of columns")
     file_size_bytes: Optional[int] = Field(default=None, description="File size in bytes")
@@ -62,7 +62,7 @@ class DatasetResponse(BaseModel):
     row_count: int
     column_count: int
     created_at: str
-    schema: Optional[Dict[str, Any]] = Field(default=None, description="Dataset schema")
+    dataset_schema: Optional[Dict[str, Any]] = Field(default=None, description="Dataset schema")
 
 class JobResponse(BaseModel):
     """Job response model"""
