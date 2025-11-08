@@ -21,7 +21,7 @@ class DatasetUpload(BaseModel):
     session_id: str = Field(description="Session identifier")
     filename: str = Field(description="Original filename")
     file_path: str = Field(description="Path to stored file")
-    schema_json: Optional[Dict[str, Any]] = Field(default=None, description="Detected schema", alias="schemaJson")
+    detected_schema: Optional[Dict[str, Any]] = Field(default=None, description="Detected schema")
     row_count: int = Field(description="Number of rows in dataset")
     column_count: int = Field(description="Number of columns")
     file_size_bytes: Optional[int] = Field(default=None, description="File size in bytes")

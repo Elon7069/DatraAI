@@ -1,9 +1,10 @@
 'use client'
 
-import { useState, useEffect } from 'react'
-import { supabase } from '@/lib/supabase'
 import { Button } from '@/components/ui/button'
+import { supabase } from '@/lib/supabase'
 import { motion } from 'framer-motion'
+import { useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 
 export default function AuthModal({ isOpen, onCloseAction, mode = 'signin' }: {
   isOpen: boolean
@@ -37,7 +38,13 @@ export default function AuthModal({ isOpen, onCloseAction, mode = 'signin' }: {
     return () => window.removeEventListener('keydown', onKey)
   }, [isOpen, onCloseAction])
 
-  if (!isOpen) return null
+  const [mounted, setMounted] = useState(false)
+
+  useEffect(() => {
+    setMounted(true)
+  }, [])
+
+  if (!isOpen || !mounted) return null
 
   const handleAuth = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -98,14 +105,17 @@ export default function AuthModal({ isOpen, onCloseAction, mode = 'signin' }: {
     if (error) setError(error.message)
   }
 
-  return (
+  const modalContent = (
     <div
       className="fixed inset-0 z-[60] bg-black/70 backdrop-blur-md overflow-y-auto"
       aria-modal="true"
       role="dialog"
       onClick={onCloseAction}
     >
-      <div className="min-h-full flex items-start justify-center p-4 sm:p-6">
+      <div 
+        className="min-h-full flex items-start justify-center p-4 sm:p-6"
+        onClick={(e) => e.stopPropagation()}
+      >
         <motion.div
           initial={{ scale: 0.98, opacity: 0, y: -8 }}
           animate={{ scale: 1, opacity: 1, y: 0 }}
@@ -179,7 +189,11 @@ export default function AuthModal({ isOpen, onCloseAction, mode = 'signin' }: {
           </div>
 
           <Button
-            onClick={handleGoogleSignIn}
+            onClick={(e) => {
+              e.preventDefault()
+              e.stopPropagation()
+              handleGoogleSignIn()
+            }}
             variant="outline"
             className="w-full mt-4 py-3 border-slate-700 hover:bg-slate-800 text-white rounded-xl"
             type="button"
@@ -210,7 +224,11 @@ export default function AuthModal({ isOpen, onCloseAction, mode = 'signin' }: {
         <p className="text-center mt-6 text-sm text-slate-400">
           {isSignUp ? 'Already have an account?' : "Don't have an account?"}{' '}
           <button
-            onClick={() => setIsSignUp(!isSignUp)}
+            onClick={(e) => {
+              e.preventDefault()
+              e.stopPropagation()
+              setIsSignUp(!isSignUp)
+            }}
             className="gradient-text hover:underline font-medium"
             type="button"
           >
@@ -221,4 +239,6 @@ export default function AuthModal({ isOpen, onCloseAction, mode = 'signin' }: {
       </div>
     </div>
   )
+
+  return createPortal(modalContent, document.body)
 }

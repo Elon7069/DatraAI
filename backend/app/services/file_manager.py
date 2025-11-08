@@ -64,7 +64,7 @@ class FileManager:
                 session_id=session_id,
                 filename=filename,
                 file_path=file_path,
-                schema_json=schema_json,
+                detected_schema=schema_json,
                 row_count=len(df),
                 column_count=len(df.columns),
                 file_size_bytes=len(file_content)
