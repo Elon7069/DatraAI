@@ -1,5 +1,6 @@
 import { AuthProvider } from '@/components/AuthProvider'
 import BackendStatus from '@/components/BackendStatus'
+import ServiceWorkerUnregister from '@/components/ServiceWorkerUnregister'
 import type { Metadata } from 'next'
 import { Inter } from 'next/font/google'
 import { Toaster } from 'sonner'
@@ -20,6 +21,7 @@ export default function RootLayout({
   return (
     <html lang="en" className="dark" suppressHydrationWarning>
       <body className={inter.className}>
+        <ServiceWorkerUnregister />
         <AuthProvider>
           {children}
           <Toaster richColors position="top-right" />
