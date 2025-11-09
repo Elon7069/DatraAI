@@ -26,8 +26,8 @@ class VisualizationInput(BaseModel):
 class VisualizationTool(BaseTool):
     """LangChain tool for generating data visualizations"""
     
-    name = "visualize_data"
-    description = """Generates visualizations comparing real and synthetic data distributions.
+    name: str = "visualize_data"
+    description: str = """Generates visualizations comparing real and synthetic data distributions.
     Input JSON fields:
     - synthetic_data_path: path to synthetic CSV
     - real_data_path: optional path to real data CSV

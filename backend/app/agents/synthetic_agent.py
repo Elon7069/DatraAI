@@ -2,21 +2,24 @@
 Synthetic Data Agent - Main LangChain agent orchestrating SDV generation
 """
 try:
+    # Try langchain 0.2.x-0.3.x imports first
     from langchain.agents import AgentExecutor, create_structured_chat_agent
     from langchain.prompts import ChatPromptTemplate, MessagesPlaceholder
     from langchain.tools import Tool
 except ImportError:
-    # Fallback for newer langchain versions
-    from langchain.agents import AgentExecutor
-    from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
-    from langchain_core.tools import Tool
-    # Create a simple agent executor without structured chat
-    def create_structured_chat_agent(llm, tools, prompt):
-        return AgentExecutor.from_agent_and_tools(
-            agent=llm,
-            tools=tools,
-            verbose=True
-        )
+    try:
+        # Fallback for langchain with separate core package
+        from langchain_core.agents import AgentExecutor
+        from langchain.agents import create_structured_chat_agent
+        from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
+        from langchain_core.tools import Tool
+    except ImportError:
+        # Fallback for newer langchain_core structure
+        from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
+        from langchain_core.tools import Tool
+        # Stub for AgentExecutor if not available
+        AgentExecutor = None
+        create_structured_chat_agent = None
 from app.core.llm_setup import (
     get_conversational_llm,
     get_llm_with_fallback,

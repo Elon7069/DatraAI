@@ -8,7 +8,7 @@ from app.agents.synthetic_agent import process_user_message, stream_agent
 from app.memory.session_memory import session_manager
 from app.services.file_manager import file_manager
 from app.db.repositories import dataset_repo, job_repo
-from app.db.models import ChatRequest, ChatResponse, DatasetResponse, JobResponse
+from app.db.models import DatasetResponse, JobResponse
 import logging
 import os
 import asyncio

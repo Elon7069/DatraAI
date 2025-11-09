@@ -10,9 +10,9 @@ tqdm
 PyPDF2
 chardet
 openpyxl
-langchain>=0.2.0
-langchain-openai
-langchain-community
+langchain>=0.2.0,<1.0.0
+langchain-openai>=0.1.0,<1.0.0
+langchain-community>=0.2.0,<1.0.0
 openai>=1.0.0
 tiktoken
 python-dotenv
