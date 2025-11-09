@@ -25,8 +25,8 @@ class QualityComparisonInput(BaseModel):
 class QualityComparisonTool(BaseTool):
     """LangChain tool for comparing synthetic and real data quality"""
     
-    name = "compare_data_quality"
-    description = """Compares synthetic data quality against real data using statistical metrics.
+    name: str = "compare_data_quality"
+    description: str = """Compares synthetic data quality against real data using statistical metrics.
     Input JSON fields:
     - synthetic_dataset_id: UUID of synthetic dataset (required)
     - real_dataset_id: UUID of real dataset for comparison (optional)

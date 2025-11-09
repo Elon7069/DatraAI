@@ -23,6 +23,11 @@ class ChatRepository:
             logger.info(f"Saved chat message for session {message.session_id}")
             return True
         except Exception as e:
+            error_str = str(e).lower()
+            # Handle 409 conflict errors gracefully
+            if "409" in error_str or "conflict" in error_str or "duplicate" in error_str:
+                logger.warning(f"Chat message already exists (conflict), skipping: {e}")
+                return True  # Consider it successful if it already exists
             logger.error(f"Failed to save chat message: {e}")
             return False
     
@@ -67,6 +72,11 @@ class DatasetRepository:
             logger.info(f"Saved dataset {dataset.filename} for session {dataset.session_id}")
             return True
         except Exception as e:
+            error_str = str(e).lower()
+            # Handle 409 conflict errors gracefully
+            if "409" in error_str or "conflict" in error_str or "duplicate" in error_str:
+                logger.warning(f"Dataset already exists (conflict), using existing: {e}")
+                return True  # Consider it successful if it already exists
             logger.warning(f"Could not save dataset to DB: {e}")
             return False
     
@@ -136,6 +146,11 @@ class JobRepository:
             logger.info(f"Saved generation job {job.id}")
             return True
         except Exception as e:
+            error_str = str(e).lower()
+            # Handle 409 conflict errors gracefully
+            if "409" in error_str or "conflict" in error_str or "duplicate" in error_str:
+                logger.warning(f"Generation job already exists (conflict), skipping: {e}")
+                return True  # Consider it successful if it already exists
             logger.error(f"Failed to save generation job: {e}")
             return False
     
@@ -203,6 +218,11 @@ class SessionRepository:
             logger.info(f"Saved context for session {context.session_id}")
             return True
         except Exception as e:
+            error_str = str(e).lower()
+            # Handle 409 conflict errors gracefully (shouldn't happen with upsert, but just in case)
+            if "409" in error_str or "conflict" in error_str:
+                logger.warning(f"Session context conflict resolved via upsert: {e}")
+                return True
             logger.error(f"Failed to save session context: {e}")
             return False
     

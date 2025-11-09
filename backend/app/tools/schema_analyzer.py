@@ -23,8 +23,8 @@ class SchemaAnalysisInput(BaseModel):
 class SchemaAnalyzerTool(BaseTool):
     """LangChain tool for analyzing dataset schemas and recommending SDV models"""
     
-    name = "analyze_dataset_schema"
-    description = """Analyzes dataset schema and recommends optimal SDV model.
+    name: str = "analyze_dataset_schema"
+    description: str = """Analyzes dataset schema and recommends optimal SDV model.
     Input JSON fields:
     - dataset_id: UUID of uploaded dataset (preferred)
     - file_path: direct path to CSV file (alternative)

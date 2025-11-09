@@ -8,7 +8,7 @@ from app.agents.synthetic_agent import process_user_message, stream_agent
 from app.memory.session_memory import session_manager
 from app.services.file_manager import file_manager
 from app.db.repositories import dataset_repo, job_repo
-from app.db.models import ChatRequest, ChatResponse, DatasetResponse, JobResponse
+from app.db.models import ChatResponse, DatasetResponse, JobResponse
 import logging
 import os
 import asyncio
@@ -16,7 +16,7 @@ from app.services.tasks import get_task
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/chat", tags=["chat"])
+router = APIRouter(prefix="/chat", tags=["chat"], redirect_slashes=False)
 
 class ChatRequest(BaseModel):
     """Chat request model"""
@@ -29,7 +29,8 @@ class ChatResponse(BaseModel):
     metadata: Dict[str, Any]
     session_id: str
 
-@router.post("/", response_model=ChatResponse)
+@router.post("", response_model=ChatResponse)  # Matches /chat (no trailing slash)
+@router.post("/", response_model=ChatResponse)  # Also matches /chat/ (with trailing slash)
 async def chat(request: ChatRequest):
     """
     Main chat endpoint - processes user messages through LangChain agent
@@ -40,21 +41,45 @@ async def chat(request: ChatRequest):
     Returns:
         ChatResponse with agent's response and metadata
     """
+    import asyncio
+    import concurrent.futures
+    
     try:
         logger.info(f"Chat request from session {request.session_id}: {request.message[:100]}")
         
-        # Process message through agent
-        result = process_user_message(
-            session_id=request.session_id,
-            user_message=request.message
-        )
+        # Process message through agent with overall timeout (60 seconds max)
+        from app.core.llm_setup import _executor
+        future = _executor.submit(process_user_message, request.session_id, request.message)
+        try:
+            result = future.result(timeout=60.0)
+        except concurrent.futures.TimeoutError:
+            logger.error(f"Chat request timed out after 60 seconds for session {request.session_id}")
+            return ChatResponse(
+                response="⏱️ Your request is taking too long to process. This might be due to:\n\n"
+                        "• Large dataset generation\n"
+                        "• Complex schema inference\n"
+                        "• Slow API responses\n\n"
+                        "Please try:\n"
+                        "• Reducing the number of rows\n"
+                        "• Using a simpler request\n"
+                        "• Trying again later",
+                metadata={"error": "request_timeout", "timeout_seconds": 60},
+                session_id=request.session_id
+            )
         
         return ChatResponse(**result)
         
+    except HTTPException:
+        raise
     except Exception as e:
-        logger.error(f"Chat endpoint error: {e}")
-        # Graceful error response for MVP
-        raise HTTPException(status_code=500, detail="There was a problem processing your message. Please try again.")
+        logger.error(f"Chat endpoint error: {e}", exc_info=True)
+        # Return graceful error response instead of raising
+        return ChatResponse(
+            response=f"❌ An unexpected error occurred: {str(e)[:200]}\n\n"
+                    "Please try again or contact support if the issue persists.",
+            metadata={"error": str(e)[:200]},
+            session_id=request.session_id
+        )
 
 
 # --- Streaming endpoint (SSE) ---
@@ -210,7 +235,23 @@ async def generate_direct(
 
 @router.get("/health")
 async def health_check():
-    """Health check endpoint"""
+    """
+    Health check endpoint - delegates to diagnose for accurate status.
+    Returns healthy only if all checks pass (no issues).
+    """
+    # Get diagnosis result
+    diagnosis = await diagnose()
+    
+    # If there are issues, return degraded status
+    if diagnosis["status"] == "degraded":
+        return {
+            "status": "degraded",
+            "service": "LangChain Synthetic Data Agent",
+            "active_sessions": len(session_manager.sessions),
+            "issues": diagnosis["issues"]
+        }
+    
+    # All checks passed
     return {
         "status": "healthy",
         "service": "LangChain Synthetic Data Agent",

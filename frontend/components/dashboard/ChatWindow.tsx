@@ -21,6 +21,9 @@ interface Message {
   data?: any
   timestamp: number
   isEditing?: boolean
+  intent?: any
+  error?: boolean
+  showFallbackOption?: boolean
 }
 
 interface ChatWindowProps {
@@ -37,6 +40,7 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null)
   const [editContent, setEditContent] = useState('')
   const [showFileUpload, setShowFileUpload] = useState(false)
+  const [systemStatus, setSystemStatus] = useState<{status: string, issues: string[]} | null>(null)
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const heroFileInputRef = useRef<HTMLInputElement>(null)
@@ -45,6 +49,25 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
 
   const searchParams = useSearchParams()
   const { user } = useAuth()
+
+  // Check system status on mount
+  useEffect(() => {
+    (async () => {
+      try {
+        const apiBase = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000').replace(/\/$/, '')
+        const response = await axios.get(`${apiBase}/chat/diagnose`, { timeout: 5000 })
+        setSystemStatus({
+          status: response.data.status || 'unknown',
+          issues: response.data.issues || []
+        })
+      } catch (e) {
+        setSystemStatus({
+          status: 'unknown',
+          issues: ['Unable to reach backend']
+        })
+      }
+    })()
+  }, [])
 
   // Load chat history from Supabase (supports chat id via query like ChatGPT)
   useEffect(() => {
@@ -63,7 +86,7 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
           const welcome: Message = {
             id: 'welcome',
             type: 'assistant',
-            content: 'Hi! I\'m your AI synthetic data assistant. Upload a CSV file and I\'ll generate privacy-safe synthetic data for you. 🎲',
+            content: 'Hi! I\'m your AI synthetic data assistant. I can help you generate privacy-safe synthetic data. 🎲\n\nYou can:\n- Describe what kind of data you need (e.g., "Generate 1000 healthcare records with patient info")\n- Upload a CSV file and ask me to generate similar synthetic data\n- Ask questions about synthetic data generation\n\nWhat would you like to create?',
             timestamp: Date.now()
           }
           setMessages([welcome])
@@ -74,7 +97,7 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
         setMessages([{
           id: 'welcome',
           type: 'assistant',
-          content: 'Hi! I\'m your AI synthetic data assistant. Upload a CSV file and I\'ll generate privacy-safe synthetic data for you. 🎲',
+          content: 'Hi! I\'m your AI synthetic data assistant. I can help you generate privacy-safe synthetic data. 🎲\n\nYou can:\n- Describe what kind of data you need (e.g., "Generate 1000 healthcare records with patient info")\n- Upload a CSV file and ask me to generate similar synthetic data\n- Ask questions about synthetic data generation\n\nWhat would you like to create?',
           timestamp: Date.now()
         }])
       }
@@ -146,7 +169,7 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
     setMessages([{
       id: '1',
       type: 'assistant',
-      content: 'Hi! I\'m your AI synthetic data assistant. Upload a CSV file and I\'ll generate privacy-safe synthetic data for you. 🎲',
+      content: 'Hi! I\'m your AI synthetic data assistant. I can help you generate privacy-safe synthetic data. 🎲\n\nYou can:\n- Describe what kind of data you need (e.g., "Generate 1000 healthcare records with patient info")\n- Upload a CSV file and ask me to generate similar synthetic data\n- Ask questions about synthetic data generation\n\nWhat would you like to create?',
       timestamp: Date.now()
     }])
     toast.success('Chat history cleared')
@@ -242,47 +265,24 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
   const handleTextSubmit = async () => {
     if (!inputText.trim() && !uploadedFile) return
 
-    let requestedRows: number | null = null
-
-    if (inputText.trim()) {
-      requestedRows = extractRequestedRows(inputText) || null
-      addMessage({
+    // Always send prompts to /chat endpoint for conversational flow
+    const userMessage = inputText.trim() || (uploadedFile ? `Generate synthetic data from the uploaded file: ${uploadedFile.name}` : '')
+    
+    if (userMessage) {
+      // Add user message to chat
+      await addMessage({
         id: `${Date.now()}-${Math.random()}`,
         type: 'user',
-        content: inputText
+        content: userMessage
       })
       setInputText('')
-    }
-
-    if (uploadedFile) {
-      if (!requestedRows) {
-        await addMessage({ id: `${Date.now()}-${Math.random()}`, type: 'assistant', content: 'Please specify how many rows to generate (e.g., "generate 200 rows").' })
-        return
-      }
-      await handleGenerate(requestedRows, inputText.trim() ? inputText : (messages.filter(m=>m.type==='user').slice(-1)[0]?.content || ''))
-    } else if (requestedRows) {
-      // Support prompt-only generation without file: create simple synthetic data
-      setIsGenerating(true)
-      const loadingMsgId = `${Date.now()}-${Math.random()}`
-      addMessage({ id: loadingMsgId, type: 'assistant', content: `Generating ${requestedRows} rows from your prompt...` })
-      try {
-        const cols = ['id', 'name', 'value']
-        const data = Array.from({ length: requestedRows }).map((_, i) => ({
-          id: i + 1,
-          name: `item_${i + 1}`,
-          value: Math.floor(Math.random() * 1000)
-        }))
-        onDataGenerated({ data })
-        setMessages(prev => prev.map(msg => msg.id === loadingMsgId ? { ...msg, content: `✅ Generated ${requestedRows} rows from your prompt.`, data: { data } } : msg))
-      } catch (e: any) {
-        setMessages(prev => prev.map(msg => msg.id === loadingMsgId ? { ...msg, content: '❌ Failed to generate data from prompt.' } : msg))
-      } finally {
-        setIsGenerating(false)
-      }
+      
+      // Route to chat endpoint (which will handle all scenarios)
+      await handleChatRequest(userMessage)
     }
   }
 
-  const handleGenerate = async (numRows: number = 100, promptText?: string) => {
+  const handleChatRequest = async (userMessage: string) => {
     setIsGenerating(true)
     abortControllerRef.current = new AbortController()
     
@@ -296,72 +296,114 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
     const startTime = Date.now()
 
     try {
-      // Check if backend is reachable
       const apiBase = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000').replace(/\/$/, '')
       console.log('Attempting to connect to backend:', apiBase)
 
-      // Quick health probe for chat; if unavailable, jump to fallback
+      // Check health first
+      let healthStatus = 'unknown'
       try {
-        await axios.get(`${apiBase}/chat/health`, { timeout: 10000 })
+        const healthResponse = await axios.get(`${apiBase}/chat/health`, { timeout: 10000 })
+        healthStatus = healthResponse.data.status || 'unknown'
+        if (healthStatus === 'degraded') {
+          const issues = healthResponse.data.issues || []
+          toast.warning(`System status: degraded. Issues: ${issues.join(', ')}`)
+        }
       } catch (healthErr: any) {
-        console.log('Chat health check failed, falling back to direct /generate:', healthErr.message)
+        console.log('Chat health check failed:', healthErr.message)
+        toast.error('Backend chat service unavailable. Please check server status.')
         throw new Error('chat-unavailable')
       }
       
-      // Use new /chat endpoint for conversational flow
+      // Use /chat endpoint for conversational flow
       const cid = chatId || await ensureChatId()
       
-      // Build message for agent
-      let userMessage = promptText || inputText || ''
-      if (uploadedFile && !userMessage) {
-        userMessage = `Generate synthetic data from the uploaded file: ${uploadedFile.name}`
-      }
+      // Skip streaming for now, use regular POST directly (faster and more reliable)
+      let useStreaming = false
+      let assistantMessage = ''
+      let metadata: any = {}
       
-      // Call LangChain agent /chat endpoint
+      if (false) {  // Streaming disabled - use regular POST
+        // Attempt SSE streaming
+        const streamUrl = `${apiBase}/chat/stream?session_id=${encodeURIComponent(cid || 'default')}&q=${encodeURIComponent(userMessage)}`
+        const eventSource = new EventSource(streamUrl)
+        
+        let accumulatedContent = ''
+        
+        await new Promise<void>((resolve, reject) => {
+          const timeout = setTimeout(() => {
+            eventSource.close()
+            reject(new Error('Stream timeout'))
+          }, 180000)
+          
+          eventSource.onmessage = (event) => {
+            // SSE sends data as text - append directly
+            accumulatedContent += event.data
+            // Update message progressively
+            setMessages(prev => prev.map(msg => 
+              msg.id === loadingMsgId 
+                ? { ...msg, content: accumulatedContent || '🤔 Analyzing your request...' }
+                : msg
+            ))
+          }
+          
+          eventSource.onerror = (err) => {
+            clearTimeout(timeout)
+            eventSource.close()
+            // If we have content, resolve with it; otherwise reject
+            if (accumulatedContent) {
+              assistantMessage = accumulatedContent
+              resolve()
+            } else {
+              reject(new Error('Stream error'))
+            }
+          }
+          
+          // Listen for stream end (when readyState becomes CLOSED)
+          const checkStreamEnd = setInterval(() => {
+            if (eventSource.readyState === EventSource.CLOSED) {
+              clearInterval(checkStreamEnd)
+              clearTimeout(timeout)
+              assistantMessage = accumulatedContent || 'I received your message.'
+              resolve()
+            }
+          }, 100)
+          
+          // Safety timeout
+          setTimeout(() => {
+            clearInterval(checkStreamEnd)
+            clearTimeout(timeout)
+            eventSource.close()
+            assistantMessage = accumulatedContent || 'I received your message.'
+            resolve()
+          }, 180000) // Max 3 minutes
+        })
+      }
+        
+      // Use regular POST (streaming disabled for reliability)
+      console.log('Using regular POST endpoint')
+      useStreaming = false
+      
       const response = await axios.post(
-        `${apiBase}/chat`,
-        {
-          message: userMessage,
-          session_id: cid || 'default'
-        },
-        {
-          timeout: 180000, // 3 minutes for LLM + SDV processing
-          signal: abortControllerRef.current.signal,
-          withCredentials: false
-        }
-      )
+          `${apiBase}/chat`,
+          {
+            message: userMessage,
+            session_id: cid || 'default'
+          },
+          {
+            timeout: 180000, // 3 minutes for LLM + SDV processing
+            signal: abortControllerRef.current.signal,
+            withCredentials: false
+          }
+        )
 
       const agentResponse = response.data
+      assistantMessage = agentResponse.response || 'I received your message.'
+      metadata = agentResponse.metadata || {}
+      
       const processingTime = Date.now() - startTime
       
-      // Agent response contains: { response: string, metadata: {...}, session_id: string }
-      const assistantMessage = agentResponse.response || 'Generation complete!'
-      const metadata = agentResponse.metadata || {}
-      
-      // If agent generated data, load it
-      if (metadata.file_path) {
-        toast.success('Synthetic data generated by AI agent!')
-      }
-
-      // Attempt to attach concrete data for download by invoking SDV /generate when needed
-      let attachedData: any | null = null
-      try {
-        const apiBase = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000').replace(/\/$/, '')
-        // Prefer the explicit numRows passed to handleGenerate; fall back to rows mentioned in assistant text
-        const inferredRows = extractRequestedRows(assistantMessage) || numRows
-        if ((uploadedFile || inferredRows) && !metadata.data) {
-          const fd = new FormData()
-          if (uploadedFile) fd.append('file', uploadedFile)
-          if (inferredRows) fd.append('num_rows', String(inferredRows))
-          const userMessage = (promptText || inputText || '').trim()
-          if (userMessage) fd.append('prompt', userMessage)
-          const gen = await axios.post(`${apiBase}/generate`, fd, { timeout: 180000 })
-          attachedData = gen.data
-          onDataGenerated(attachedData)
-        }
-      } catch (_) {
-        // Non-fatal: chat response still returned; user can retry SDV generation
-      }
+      // Check if data was generated (has file_path or dataset_id in metadata)
+      const hasGeneratedData = metadata.file_path || metadata.dataset_id
       
       // Parse original data only for CSV/TSV/TXT if file was uploaded
       if (uploadedFile) {
@@ -376,36 +418,67 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
         }
       }
 
-      // Save project to Supabase (database + optional storage)
-      try {
-        const { isSupabaseConfigured } = await import('@/lib/supabase')
-        if (isSupabaseConfigured && uploadedFile) {
-          const project = await createProject({
-            name: uploadedFile.name.replace(/\.\w+$/, ''),
-            description: `AI-generated synthetic data`,
-            original_file_name: uploadedFile.name,
-            original_row_count: 0,
-            synthetic_row_count: numRows,
-            status: 'completed'
-          })
-          await recordUsage({
-            project_id: project.id,
-            rows_generated: numRows,
-            processing_time_ms: processingTime
-          })
+      // If agent generated data, fetch and display it
+      if (hasGeneratedData) {
+        console.log('🎉 Data generated! Metadata:', metadata)
+        toast.success('Synthetic data generated by AI agent!')
+        
+        // Fetch the generated CSV data to display
+        try {
+          const fileUrl = metadata.file_path
+          console.log('File URL:', fileUrl)
+          if (fileUrl) {
+            // Convert relative path to full URL
+            const fullUrl = fileUrl.startsWith('http') ? fileUrl : `${apiBase}${fileUrl.startsWith('/') ? '' : '/'}${fileUrl}`
+            console.log('Fetching generated data from:', fullUrl)
+            
+            const csvResponse = await axios.get(fullUrl, { 
+              responseType: 'text',
+              timeout: 10000 
+            })
+            const csvText = csvResponse.data
+            
+            // Parse CSV
+            const parsed = Papa.parse(csvText, { header: true, skipEmptyLines: true })
+            const generatedRows = (parsed.data as any[]) || []
+            
+            console.log(`✅ Loaded ${generatedRows.length} generated rows with ${generatedRows[0] ? Object.keys(generatedRows[0]).length : 0} columns`)
+            
+            // Pass to parent to display in DataTable and RightPanel
+            const dataPackage = {
+              data: generatedRows,
+              metadata: {
+                rows_generated: generatedRows.length,
+                columns: generatedRows[0] ? Object.keys(generatedRows[0]) : [],
+                file_path: fileUrl,
+                dataset_id: metadata.dataset_id,
+                model_used: metadata.model_used
+              }
+            }
+            console.log('📦 Calling onDataGenerated with:', dataPackage)
+            onDataGenerated(dataPackage)
+            
+            // Also show a more prominent success message
+            toast.success(`✅ ${generatedRows.length} rows loaded! Check the right panel →`, {
+              duration: 5000
+            })
+          }
+        } catch (fetchErr: any) {
+          console.error('Failed to fetch generated data:', fetchErr)
+          toast.error('Data was generated but could not be loaded for preview')
         }
-      } catch (dbError: any) {
-        const message = dbError?.message || 'Failed to save project metadata'
-        toast.error(message)
       }
 
-      // Replace loading message with AI agent's response (attach data if present)
+      // Replace loading message with AI agent's response
+      // Attach metadata for potential "Generate dataset" button display
       setMessages(prev => prev.map(msg => 
         msg.id === loadingMsgId 
           ? {
               ...msg,
               content: assistantMessage,
-              data: attachedData || metadata
+              data: hasGeneratedData ? metadata : undefined,
+              // Store intent info for conditional button display
+              intent: metadata.intent
             }
           : msg
       ))
@@ -413,62 +486,99 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
       toast.success('AI agent responded!')
       
     } catch (error: any) {
-      // Fallback to /generate when chat is unavailable or fails
-      try {
-        const apiBase = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000').replace(/\/$/, '')
-        const fd = new FormData()
-        if (uploadedFile) fd.append('file', uploadedFile)
-        fd.append('num_rows', String(numRows))
-        const userMessage = (promptText || inputText || '').trim()
-        if (userMessage) fd.append('prompt', userMessage)
-
-        const gen = await axios.post(`${apiBase}/generate`, fd, { timeout: 180000 })
-        const synthetic = gen.data
-
-        // Provide data to parent for rendering
-        onDataGenerated(synthetic)
-
-        // Update assistant message with SDV success
-        setMessages(prev => prev.map(msg => 
-          msg.id === loadingMsgId 
-            ? {
-                ...msg,
-                content: `✅ Generated ${synthetic?.metadata?.rows_generated ?? numRows} rows using SDV.`,
-                data: synthetic
-              }
-            : msg
-        ))
-
-        // Also push a dedicated assistant message with the dataset for clear visibility and download
-        await addMessage({
-          id: `${Date.now()}-${Math.random()}`,
-          type: 'assistant',
-          content: `Here is your generated dataset (${synthetic?.metadata?.rows_generated ?? numRows} rows). You can preview a few rows below or download the full CSV.`,
-          data: synthetic
-        })
-        toast.success('Generated data using SDV fallback')
+      if (error.name === 'AbortError') {
+        setMessages(prev => prev.filter(msg => msg.id !== loadingMsgId))
         return
-      } catch (fallbackErr: any) {
-        // If fallback also fails, show error
-        if (fallbackErr.name === 'AbortError') {
-          setMessages(prev => prev.filter(msg => msg.id !== loadingMsgId))
-          return
-        }
-        let errorMessage = 'Failed to generate data'
-        if (fallbackErr.response) {
-          errorMessage = fallbackErr.response.data?.detail || fallbackErr.response.data?.message || `Server error: ${fallbackErr.response.status}`
-        } else if (fallbackErr.request) {
-          errorMessage = `Backend server timeout. The server may be processing your request. API URL: ${apiBase}`
-        } else {
-          errorMessage = fallbackErr.message || 'Network error occurred'
-        }
-        setMessages(prev => prev.map(msg => 
-          msg.id === loadingMsgId 
-            ? { ...msg, content: `❌ Error: ${errorMessage}` }
-            : msg
-        ))
-        toast.error(errorMessage)
       }
+      
+      let errorMessage = 'Failed to process your message'
+      let showFallbackOption = false
+      
+      if (error.message === 'chat-unavailable') {
+        errorMessage = 'Chat service is unavailable. The backend may be down or misconfigured.'
+        showFallbackOption = true
+      } else if (error.response) {
+        errorMessage = error.response.data?.detail || error.response.data?.message || `Server error: ${error.response.status}`
+        // If it's a 500, might be LLM issue, offer fallback
+        if (error.response.status === 500) {
+          showFallbackOption = true
+        }
+      } else if (error.request) {
+        errorMessage = 'Backend server timeout or unreachable. Please check if the server is running.'
+        showFallbackOption = true
+      } else {
+        errorMessage = error.message || 'Network error occurred'
+      }
+      
+      // Update error message
+      setMessages(prev => prev.map(msg => 
+        msg.id === loadingMsgId 
+          ? { 
+              ...msg, 
+              content: `❌ Error: ${errorMessage}${showFallbackOption ? '\n\nYou can try using direct SDV generation as a fallback.' : ''}`,
+              error: true,
+              showFallbackOption
+            }
+          : msg
+      ))
+      toast.error(errorMessage)
+    } finally {
+      setIsGenerating(false)
+      abortControllerRef.current = null
+    }
+  }
+
+  const handleGenerateDirect = async (numRows: number = 100, promptText?: string) => {
+    // Direct SDV generation fallback (called explicitly by user)
+    setIsGenerating(true)
+    abortControllerRef.current = new AbortController()
+    
+    const loadingMsgId = `${Date.now()}-${Math.random()}`
+    addMessage({
+      id: loadingMsgId,
+      type: 'assistant',
+      content: `Generating ${numRows} rows using SDV...`
+    })
+
+    try {
+      const apiBase = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000').replace(/\/$/, '')
+      const fd = new FormData()
+      if (uploadedFile) fd.append('file', uploadedFile)
+      fd.append('num_rows', String(numRows))
+      const userMessage = (promptText || inputText || '').trim()
+      if (userMessage) fd.append('prompt', userMessage)
+
+      const gen = await axios.post(`${apiBase}/generate`, fd, { 
+        timeout: 180000,
+        signal: abortControllerRef.current.signal 
+      })
+      const synthetic = gen.data
+
+      onDataGenerated(synthetic)
+
+      setMessages(prev => prev.map(msg => 
+        msg.id === loadingMsgId 
+          ? {
+              ...msg,
+              content: `✅ Generated ${synthetic?.metadata?.rows_generated ?? numRows} rows using SDV.`,
+              data: synthetic
+            }
+          : msg
+      ))
+
+      toast.success('Data generated successfully')
+    } catch (err: any) {
+      if (err.name === 'AbortError') {
+        setMessages(prev => prev.filter(msg => msg.id !== loadingMsgId))
+        return
+      }
+      const errorMsg = err.response?.data?.detail || err.message || 'Generation failed'
+      setMessages(prev => prev.map(msg => 
+        msg.id === loadingMsgId 
+          ? { ...msg, content: `❌ Error: ${errorMsg}` }
+          : msg
+      ))
+      toast.error(errorMsg)
     } finally {
       setIsGenerating(false)
       abortControllerRef.current = null
@@ -559,6 +669,26 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
         </div>
       ) : (
         <>
+          {/* System Status Indicator */}
+          {systemStatus && systemStatus.status !== 'ok' && (
+            <div className="border-b border-slate-200 dark:border-slate-800 bg-yellow-50 dark:bg-yellow-900/20 px-4 py-2">
+              <div className="max-w-3xl mx-auto">
+                <div className="flex items-center gap-2 text-sm">
+                  <span className="font-semibold">⚠️ System Status: {systemStatus.status}</span>
+                  {systemStatus.issues.length > 0 && (
+                    <span className="text-slate-600 dark:text-slate-400">
+                      Issues: {systemStatus.issues.join(', ')}
+                    </span>
+                  )}
+                  {systemStatus.issues.some((i: string) => i.includes('OPENAI_API_KEY')) && (
+                    <span className="text-xs text-slate-500 dark:text-slate-500">
+                      Tip: Set OPENAI_API_KEY in backend/.env
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
           <div className="flex-1 overflow-y-auto" onDragOver={(e) => { e.preventDefault() }} onDrop={(e) => { e.preventDefault(); const f = e.dataTransfer.files?.[0]; if (f) handleFileUpload(f) }}>
             <div className="max-w-3xl mx-auto px-4 py-6 space-y-6">
               <AnimatePresence>
@@ -596,6 +726,39 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
                                     <Button onClick={() => downloadCSV(msg.data)} className="mt-4 rounded-full" size="sm">
                                       <Download className="w-4 h-4 mr-2" />
                                       Download CSV
+                                    </Button>
+                                  </div>
+                                )}
+                                {/* Show "Generate dataset" button when agent suggests generation is ready */}
+                                {msg.type === 'assistant' && msg.intent?.action === 'generate' && !msg.data && msg.intent?.num_rows && (
+                                  <div className="mt-4">
+                                    <Button 
+                                      onClick={() => {
+                                        const rows = msg.intent.num_rows || 100
+                                        const prompt = messages.find(m => m.type === 'user' && m.timestamp < msg.timestamp)?.content || ''
+                                        handleGenerateDirect(rows, prompt)
+                                      }} 
+                                      className="rounded-full bg-gradient-syntra hover:bg-gradient-syntra-hover" 
+                                      size="sm"
+                                    >
+                                      <Sparkles className="w-4 h-4 mr-2" />
+                                      Generate Dataset ({msg.intent.num_rows} rows)
+                                    </Button>
+                                  </div>
+                                )}
+                                {/* Show fallback option if chat failed */}
+                                {msg.error && msg.showFallbackOption && uploadedFile && (
+                                  <div className="mt-4">
+                                    <Button 
+                                      onClick={() => {
+                                        const rows = extractRequestedRows(messages.find(m => m.type === 'user' && m.timestamp < msg.timestamp)?.content || '') || 100
+                                        const prompt = messages.find(m => m.type === 'user' && m.timestamp < msg.timestamp)?.content || ''
+                                        handleGenerateDirect(rows, prompt)
+                                      }} 
+                                      variant="outline" 
+                                      size="sm"
+                                    >
+                                      Run SDV Directly (Fallback)
                                     </Button>
                                   </div>
                                 )}
@@ -645,7 +808,7 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
                     ref={textAreaRef}
                     value={inputText}
                     onChange={(e) => setInputText(e.target.value)}
-                    placeholder="Ask me to generate synthetic data or upload a CSV file..."
+                    placeholder="Ask me anything about synthetic data generation or describe what data you need..."
                     className="w-full resize-none border-none outline-none bg-transparent text-slate-900 dark:text-slate-100 placeholder-slate-500"
                     rows={1}
                     onKeyDown={(e) => {
@@ -677,7 +840,7 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
                       <X className="w-3 h-3" />
                     </Button>
                   </div>
-                  <span className="text-sm text-slate-600 dark:text-slate-400">Type e.g. "generate 200 rows" and press Enter.</span>
+                  <span className="text-sm text-slate-600 dark:text-slate-400">Ask me to generate synthetic data similar to this file.</span>
                 </div>
               )}
             </div>

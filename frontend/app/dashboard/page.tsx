@@ -18,7 +18,8 @@ import {
   FileText,
   TrendingUp,
   Star,
-  ChevronRight
+  ChevronRight,
+  Download
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -42,6 +43,8 @@ export default function DashboardPage() {
   const [chats, setChats] = useState<Chat[]>([])
   const [searchQuery, setSearchQuery] = useState('')
   const [globalSearch, setGlobalSearch] = useState('')
+  const [generatedData, setGeneratedData] = useState<any>(null)
+  const [originalData, setOriginalData] = useState<any>(null)
   const { user, loading } = useAuth()
   const router = useRouter()
 
@@ -145,7 +148,78 @@ export default function DashboardPage() {
   if (activeChat || chats.length === 0) {
     return (
       <DashboardLayout>
-        <ChatWindow onDataGenerated={() => {}} onOriginalData={() => {}} />
+        <div className="flex gap-6 h-full">
+          <div className="flex-1 overflow-hidden">
+            <ChatWindow 
+              onDataGenerated={(data) => {
+                console.log('📊 Dashboard received data:', data)
+                console.log('📊 Setting generatedData state...')
+                setGeneratedData(data)
+                toast.success(`Data panel updated with ${data?.data?.length || 0} rows!`)
+              }} 
+              onOriginalData={(data) => {
+                console.log('Original data callback received:', data)
+                setOriginalData(data)
+              }} 
+            />
+          </div>
+          {generatedData && (
+            <div className="w-96 overflow-y-auto border-l border-slate-200 dark:border-slate-800">
+              <div className="p-6">
+                <h3 className="text-lg font-bold mb-4">Generated Data</h3>
+                <div className="space-y-4">
+                  <div className="p-4 rounded-xl bg-gradient-to-br from-syntra-blue/10 to-syntra-teal/10 border border-syntra-blue/30">
+                    <div className="text-sm text-slate-600 dark:text-slate-400 mb-1">Generated Rows</div>
+                    <div className="text-3xl font-bold gradient-text">
+                      {generatedData.data?.length || 0}
+                    </div>
+                  </div>
+                  <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+                    <div className="text-sm text-slate-600 dark:text-slate-400 mb-1">Columns</div>
+                    <div className="text-2xl font-bold">
+                      {generatedData.data?.[0] ? Object.keys(generatedData.data[0]).length : 0}
+                    </div>
+                  </div>
+                  {generatedData.data?.[0] && (
+                    <div className="space-y-2">
+                      <div className="text-sm font-medium text-slate-600 dark:text-slate-400">Column Names</div>
+                      <div className="flex flex-wrap gap-2">
+                        {Object.keys(generatedData.data[0]).map((col, i) => (
+                          <span
+                            key={i}
+                            className="px-3 py-1 rounded-full bg-slate-100 dark:bg-slate-800 text-xs"
+                          >
+                            {col}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  <Button 
+                    className="w-full"
+                    onClick={() => {
+                      const csv = [
+                        Object.keys(generatedData.data[0]).join(','),
+                        ...generatedData.data.map((row: any) => 
+                          Object.values(row).join(',')
+                        )
+                      ].join('\n')
+                      const blob = new Blob([csv], { type: 'text/csv' })
+                      const url = URL.createObjectURL(blob)
+                      const a = document.createElement('a')
+                      a.href = url
+                      a.download = 'synthetic_data.csv'
+                      a.click()
+                    }}
+                  >
+                    <Download className="w-4 h-4 mr-2" />
+                    Download CSV
+                  </Button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
       </DashboardLayout>
     )
   }

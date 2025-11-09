@@ -2,7 +2,6 @@
 OpenAI/Azure OpenAI LLM initialization with LangChain
 """
 from langchain_openai import ChatOpenAI, AzureChatOpenAI
-from langchain.callbacks import get_openai_callback
 try:
     from langchain.callbacks import AsyncIteratorCallbackHandler  # langchain <0.2.10
 except Exception:  # pragma: no cover
@@ -20,8 +19,15 @@ from app.core.config import (
     AZURE_API_VERSION,
 )
 import logging
+import asyncio
+import concurrent.futures
+from functools import wraps
+from typing import Any, Callable, Optional
 
 logger = logging.getLogger(__name__)
+
+# Global thread pool for timeout handling
+_executor = concurrent.futures.ThreadPoolExecutor(max_workers=4)
 
 
 def get_llm(temperature: float = None, model: str = None):
@@ -128,4 +134,45 @@ def create_async_iterator_handler():
     if AsyncIteratorCallbackHandler is None:
         raise RuntimeError("AsyncIteratorCallbackHandler not available in current langchain version")
     return AsyncIteratorCallbackHandler()
+
+
+def safe_llm_invoke(llm, prompt: str, timeout: float = 10.0, fallback: Optional[str] = None) -> str:
+    """
+    Safely invoke LLM with timeout handling.
+    
+    Args:
+        llm: LangChain LLM instance
+        prompt: Prompt string
+        timeout: Timeout in seconds (default 10)
+        fallback: Fallback response if timeout or error (optional)
+        
+    Returns:
+        LLM response string, or fallback if timeout/error
+    """
+    def _invoke():
+        try:
+            logger.info(f"LLM invoke started (timeout={timeout}s)")
+            response = llm.invoke(prompt)
+            result = response.content if hasattr(response, 'content') else str(response)
+            logger.info(f"LLM invoke completed successfully")
+            return result
+        except Exception as e:
+            logger.error(f"LLM invoke error: {e}")
+            raise
+    
+    try:
+        # Use ThreadPoolExecutor to run LLM call with timeout
+        future = _executor.submit(_invoke)
+        result = future.result(timeout=timeout)
+        return result
+    except concurrent.futures.TimeoutError:
+        logger.warning(f"LLM invoke timed out after {timeout}s")
+        if fallback:
+            return fallback
+        raise TimeoutError(f"LLM call timed out after {timeout} seconds")
+    except Exception as e:
+        logger.error(f"LLM invoke failed: {e}")
+        if fallback:
+            return fallback
+        raise
 

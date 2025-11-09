@@ -1,6 +1,7 @@
 from fastapi import FastAPI, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, FileResponse
+from fastapi.staticfiles import StaticFiles
 import pandas as pd
 import io
 from sdv.single_table import GaussianCopulaSynthesizer
@@ -41,7 +42,7 @@ def sanitize_for_json(obj):
         return [sanitize_for_json(item) for item in obj]
     return obj
 
-app = FastAPI(title="SynthGen API", version="2.0.0", description="AI-Powered Synthetic Data Generation with LangChain + SDV")
+app = FastAPI(title="SynthGen API", version="2.0.0", description="AI-Powered Synthetic Data Generation with LangChain + SDV", redirect_slashes=False)
 
 # CORS middleware
 allowed_origins = [
@@ -72,6 +73,19 @@ if not CHAT_ENABLED:
     @app.get("/chat/health")
     async def chat_health_fallback():
         return {"status": "disabled"}
+
+# Serve generated synthetic data files
+@app.get("/outputs/{filename}")
+async def serve_generated_file(filename: str):
+    """Serve generated CSV files from SDV output directory"""
+    from app.core.config import SDV_OUTPUT_DIR
+    import os
+    
+    filepath = os.path.join(SDV_OUTPUT_DIR, filename)
+    if os.path.exists(filepath):
+        return FileResponse(filepath, media_type="text/csv", filename=filename)
+    else:
+        return JSONResponse({"error": "File not found"}, status_code=404)
 
 class Edge(BaseModel):
     source: str

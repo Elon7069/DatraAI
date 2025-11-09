@@ -1,12 +1,11 @@
 """
 Schema Reasoning Chain - LLM-powered dataset schema design
 """
-from langchain.chains import LLMChain
-from langchain.prompts import PromptTemplate
-from langchain.output_parsers import PydanticOutputParser
+from langchain_core.prompts import PromptTemplate
+from langchain_core.output_parsers import PydanticOutputParser
 from pydantic import BaseModel, Field
 from typing import List, Dict, Optional
-from app.core.llm_setup import get_schema_llm
+from app.core.llm_setup import get_schema_llm, get_conversational_llm
 import json
 import logging
 
@@ -55,18 +54,6 @@ Example output:
 Respond ONLY with valid JSON. No explanation, no markdown, just the JSON object.
 """
 
-def create_schema_chain():
-    """Create the schema reasoning chain"""
-    llm = get_schema_llm()
-    
-    prompt = PromptTemplate(
-        input_variables=["user_request", "domain"],
-        template=SCHEMA_PROMPT_TEMPLATE
-    )
-    
-    chain = LLMChain(llm=llm, prompt=prompt)
-    return chain
-
 def infer_schema_from_prompt(user_request: str, domain: str = "general") -> Dict:
     """
     Use LLM to infer dataset schema from natural language request
@@ -79,9 +66,25 @@ def infer_schema_from_prompt(user_request: str, domain: str = "general") -> Dict
         Dictionary with schema information
     """
     try:
-        chain = create_schema_chain()
+        # Get LLM for schema reasoning
+        llm = get_schema_llm()
         
-        result = chain.run(user_request=user_request, domain=domain)
+        # Create prompt template
+        prompt = PromptTemplate(
+            input_variables=["user_request", "domain"],
+            template=SCHEMA_PROMPT_TEMPLATE
+        )
+        
+        # Format prompt and invoke LLM directly with timeout
+        formatted_prompt = prompt.format(user_request=user_request, domain=domain)
+        
+        # Invoke LLM with timeout protection (12 seconds for schema reasoning)
+        from app.core.llm_setup import safe_llm_invoke
+        try:
+            result = safe_llm_invoke(llm, formatted_prompt, timeout=12.0)
+        except (TimeoutError, Exception) as e:
+            logger.warning(f"LLM schema inference timed out or failed: {e}, using fallback")
+            raise  # Let caller handle fallback
         
         # Parse JSON response
         schema_dict = json.loads(result.strip())
@@ -117,8 +120,6 @@ def clarify_schema(user_request: str, missing_info: List[str]) -> str:
     Returns:
         Clarifying question string
     """
-    llm = get_conversational_llm()
-    
     prompt = f"""You are a helpful synthetic data assistant.
 
 The user wants: {user_request}
@@ -129,10 +130,11 @@ Ask a friendly, specific clarifying question to get this information. Keep it co
 """
     
     try:
-        from app.core.llm_setup import get_conversational_llm
         llm = get_conversational_llm()
-        response = llm.predict(prompt)
-        return response.strip()
+        # Invoke LLM directly (LangChain v1.0+ compatible)
+        response = llm.invoke(prompt)
+        result = response.content if hasattr(response, 'content') else str(response)
+        return result.strip()
     except Exception as e:
         logger.error(f"Clarification generation failed: {e}")
         return f"Could you please provide more details about: {', '.join(missing_info)}?"

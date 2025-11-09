@@ -136,21 +136,11 @@ class SyntheticDataTool(BaseTool):
                 metadata = SingleTableMetadata()
                 metadata.detect_from_dataframe(df)
                 
-                # Fix primary key configuration for SDV
-                if 'id' in df.columns:
-                    metadata.update_column('id', sdtype='id')
-                    # Only set primary key if it's not already detected
-                    if not metadata.primary_key:
-                        metadata.set_primary_key('id')
-                elif df.index.name == 'id':
-                    if not metadata.primary_key:
-                        metadata.set_primary_key('id')
-                else:
-                    # If no id column, create one or use first column
-                    if len(df.columns) > 0 and not metadata.primary_key:
-                        first_col = df.columns[0]
-                        metadata.update_column(first_col, sdtype='id')
-                        metadata.set_primary_key(first_col)
+                # Avoid primary key validation issues: ensure no primary key is set
+                try:
+                    metadata.remove_primary_key()
+                except Exception:
+                    pass
                 
                 logger.info("SDV metadata created successfully")
             except Exception as e:
@@ -233,7 +223,7 @@ class SyntheticDataTool(BaseTool):
                         generated_dataset = DatasetUpload(
                             session_id=job.session_id,
                             filename=filename,
-                            file_path=filepath,
+                            file_path=f"/outputs/{filename}",  # Use URL path for frontend access
                             schema_json=self._detect_schema_from_df(synthetic_df),
                             row_count=len(synthetic_df),
                             column_count=len(synthetic_df.columns),
@@ -259,7 +249,7 @@ class SyntheticDataTool(BaseTool):
                         
                         return {
                             "status": "success",
-                            "file_path": filepath,
+                            "file_path": f"/outputs/{filename}",  # Return URL path
                             "dataset_id": str(generated_dataset.id),
                             "num_rows": len(synthetic_df),
                             "num_columns": len(synthetic_df.columns),
@@ -308,7 +298,7 @@ class SyntheticDataTool(BaseTool):
                     generated_dataset = DatasetUpload(
                         session_id=session_id,
                         filename=filename,
-                        file_path=filepath,
+                        file_path=f"/outputs/{filename}",  # Use URL path for frontend access
                         schema_json=self._detect_schema_from_df(synthetic_df),
                         row_count=len(synthetic_df),
                         column_count=len(synthetic_df.columns),
@@ -335,7 +325,7 @@ class SyntheticDataTool(BaseTool):
                     summary = self._calculate_summary(synthetic_df)
                     result = {
                         "status": "success",
-                        "file_path": filepath,
+                        "file_path": f"/outputs/{filename}",  # Return URL path
                         "dataset_id": str(generated_dataset.id),
                         "num_rows": len(synthetic_df),
                         "num_columns": len(synthetic_df.columns),

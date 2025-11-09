@@ -1,7 +1,18 @@
 """
 Enhanced Session Memory - Manages conversation history and context with Supabase persistence
 """
-from langchain.memory import ConversationBufferMemory
+from langchain_core.chat_history import InMemoryChatMessageHistory
+from langchain_core.messages import HumanMessage, AIMessage
+
+# Simple wrapper to mimic ConversationBufferMemory interface for LangChain v1.0+
+class ConversationBufferMemory:
+    """Simple memory wrapper compatible with LangChain v1.0+"""
+    def __init__(self, memory_key="chat_history", return_messages=True, max_token_limit=2000):
+        self.memory_key = memory_key
+        self.return_messages = return_messages
+        self.max_token_limit = max_token_limit
+        self.chat_memory = InMemoryChatMessageHistory()
+
 from typing import Dict, Optional, Any, List
 import json
 import logging
@@ -155,9 +166,9 @@ class SessionMemoryManager:
                 # Add messages to memory in chronological order
                 for msg in reversed(chat_history):  # Reverse to get chronological order
                     if msg["role"] == "user":
-                        memory.chat_memory.add_user_message(msg["content"])
+                        memory.chat_memory.add_message(HumanMessage(content=msg["content"]))
                     elif msg["role"] == "assistant":
-                        memory.chat_memory.add_ai_message(msg["content"])
+                        memory.chat_memory.add_message(AIMessage(content=msg["content"]))
                 
                 # Create session
                 self.sessions[session_id] = {
