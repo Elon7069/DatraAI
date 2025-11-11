@@ -1,0 +1,33 @@
+services:
+  # Backend API
+  - type: web
+    name: datra-backend
+    runtime: python
+    buildCommand: cd backend && pip install -r requirements.txt
+    startCommand: cd backend && gunicorn -c gunicorn_conf.py main:app
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_KEY
+        sync: false
+      - key: OPENAI_MODEL
+        value: gpt-4o-mini
+      - key: DEFAULT_SDV_MODEL
+        value: gaussian_copula
+      - key: SDV_OUTPUT_DIR
+        value: ./generated_data
+      - key: VISUALS_DIR
+        value: ./visuals
+      - key: UPLOAD_DIR
+        value: ./uploads
+    healthCheckPath: /health
+    autoDeploy: true
+    disk:
+      name: datra-data
+      mountPath: /opt/render/project/src/backend/generated_data
+      sizeGB: 1
+

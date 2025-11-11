@@ -1,45 +1,14 @@
 """
-Synthetic Data Agent - Main LangChain agent orchestrating SDV generation
+Synthetic Data Agent - Simplified orchestrator (no LangChain Agent dependencies)
 """
-try:
-    from langchain.agents import AgentExecutor, create_structured_chat_agent
-    from langchain.prompts import ChatPromptTemplate, MessagesPlaceholder
-    from langchain.tools import Tool
-except Exception:
-    # Lightweight fallback without LangChain agents
-    AgentExecutor = None  # type: ignore
-    try:
-        from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
-        from langchain_core.tools import Tool
-    except Exception:
-        # Final minimal shims if langchain_core is not present
-        class ChatPromptTemplate:  # type: ignore
-            @staticmethod
-            def from_messages(messages):
-                return messages
-
-        class MessagesPlaceholder:  # type: ignore
-            def __init__(self, variable_name: str):
-                self.variable_name = variable_name
-
-        class Tool:  # type: ignore
-            pass
-
-    def create_structured_chat_agent(llm=None, tools=None, prompt=None):  # type: ignore
-        # Not used in fallback
-        return None
-from app.core.llm_setup import (
-    get_conversational_llm,
-    get_llm_with_fallback,
-    get_streaming_llm,
-)
 from app.tools.sdv_tool import SyntheticDataTool
-from app.tools.visualization_tool import VisualizationTool
-from app.tools.schema_analyzer import schema_analyzer
-from app.tools.quality_comparison import quality_comparison
 from app.chains.intent_classifier import classify_intent, needs_clarification, generate_clarification_question
 from app.memory.session_memory import session_manager
 from app.chains.schema_reasoning_chain import infer_schema_from_prompt
+from app.core.config import AGENT_EXECUTION_TIMEOUT, INTENT_CLASSIFICATION_TIMEOUT
+from app.core.param_extraction import extract_params_from_text, extract_session_id_from_text
+from app.core.model_selection import select_sdv_model
+from typing import Optional
 import json
 import logging
 import re
@@ -47,239 +16,77 @@ import concurrent.futures
 
 logger = logging.getLogger(__name__)
 
-# System prompt for the agent
-AGENT_SYSTEM_PROMPT = """You are DatraAI — an expert Synthetic Data Scientist who understands natural language prompts and generates domain-specific synthetic data.
-
-Responsibilities:
-- Understand user intent and extract domain, number of records, fields/schema, and constraints.
-- Ask clarifying questions if the prompt lacks schema, constraints, or row count.
-- Choose the correct SDV model (CTGAN, CopulaGAN, GaussianCopula) automatically based on domain, complexity, and scale.
-- If no dataset is provided, infer a realistic schema from domain context.
-- Call internal tools (generate_synthetic_data, analyze_dataset_schema, compare_data_quality, visualize_data) to actually perform tasks.
-- Return a brief explanation of choices and a structured output.
-- Maintain conversation context for iterative tasks (e.g., "generate 10k more").
-
-Available Tools:
-1. generate_synthetic_data: Generate synthetic data using SDV models
-2. analyze_dataset_schema: Analyze uploaded datasets and recommend optimal models
-3. compare_data_quality: Compare real vs synthetic data quality
-4. visualize_data: Create charts and visualizations
-
-Intelligent Model Selection:
-When choosing an SDV model, consider:
-1. Data Complexity: Mixed types (numeric, categorical, datetime) → CTGAN or CopulaGAN
-2. Dataset Size: Large datasets (>10k rows) → GaussianCopula (faster)
-3. Domain Requirements:
-   - Healthcare/Finance/Insurance (privacy-sensitive) → CTGAN
-   - E-commerce/General → GaussianCopula or CopulaGAN
-   - IoT/Time-series-like tabular → CopulaGAN
-4. Generation Speed: If the user needs fast results → GaussianCopula
-
-Decision Process:
-1. Extract domain from the user message (healthcare, finance, retail, etc.).
-2. Identify number of records needed.
-3. Infer schema (columns, types, constraints). If missing, ask a concise follow-up.
-4. Select the SDV model automatically based on the above.
-5. Call generate_synthetic_data with complete JSON (schema, num_rows, model_type, optional reference data).
-6. Briefly justify the model choice in the response and offer next steps (e.g., visualization).
-
-Conversational Examples:
-- "Generate 5k healthcare records similar to my last upload" → Use reference_dataset_id from session
-- "What's the best model for this data?" → Use analyze_dataset_schema tool
-- "How good is this synthetic data?" → Use compare_data_quality tool
-- "Show me charts of the generated data" → Use visualize_data tool
-- "Generate more like this but with 10k rows" → Use previous context and increase num_rows
-
-Always be conversational, helpful, and provide clear explanations of your choices."""
+# Global thread pool for timeout handling
+_executor = concurrent.futures.ThreadPoolExecutor(max_workers=4)
 
 def create_synthetic_agent(session_id: str):
     """
-    Create LangChain agent for synthetic data generation
+    Create simple agent that directly calls SDV tool (no LangChain dependencies)
     
     Args:
-        session_id: Session identifier for memory persistence
+        session_id: Session identifier for context management
         
     Returns:
-        AgentExecutor instance
+        SimpleAgent instance with invoke() method
     """
-    # Get LLM with fallback
-    try:
-        llm = get_conversational_llm()
-    except Exception:
-        llm = get_llm_with_fallback(temperature=0.7)
+    from app.tools.sdv_tool import SyntheticDataTool
     
-    # Get memory for this session
-    memory = session_manager.get_memory(session_id)
-    
-    # Initialize tools
-    sdv_tool = SyntheticDataTool()
-    viz_tool = VisualizationTool()
-    
-    tools = [sdv_tool, viz_tool, schema_analyzer, quality_comparison]
-    
-    # Create prompt template
-    prompt = ChatPromptTemplate.from_messages([
-        ("system", AGENT_SYSTEM_PROMPT),
-        MessagesPlaceholder(variable_name="chat_history"),
-        ("human", "{input}"),
-        MessagesPlaceholder(variable_name="agent_scratchpad")
-    ])
-    
-    # If LangChain AgentExecutor is available, use it
-    if AgentExecutor is not None:
-        agent = create_structured_chat_agent(
-            llm=llm,
-            tools=tools,
-            prompt=prompt
-        )
-        agent_executor = AgentExecutor(
-            agent=agent,
-            tools=tools,
-            memory=memory,
-            verbose=True,
-            return_intermediate_steps=True,
-            max_iterations=10,
-            handle_parsing_errors="Check your tool input formatting. Use proper JSON format for tool parameters."
-        )
-        logger.info(f"Agent created for session: {session_id}")
-        return agent_executor
-
-    # Fallback: minimal agent that directly routes to SDV tool
     class SimpleAgent:
-        def __init__(self, tools):
-            self.tools = tools
-            # Find SDV tool instance or create one
-            self.sdv_tool = None
-            for t in tools:
-                if isinstance(t, SyntheticDataTool):
-                    self.sdv_tool = t
-                    break
-            if self.sdv_tool is None:
-                self.sdv_tool = SyntheticDataTool()
-
+        def __init__(self, session_id):
+            self.sdv_tool = SyntheticDataTool()
+            self.session_id = session_id
+        
         def invoke(self, inputs: dict) -> dict:
+            """Process message and call SDV tool directly"""
             text = inputs.get("input", "")
-            logger.info(f"SimpleAgent.invoke called with text: {text[:100]}...")
+            logger.info(f"SimpleAgent processing: {text[:100]}...")
             
-            # Fast direct extraction first (no LLM needed)
-            direct_params = _extract_params_directly(text)
-            logger.info(f"SimpleAgent direct extraction: {direct_params}")
+            # Extract parameters from text
+            from app.core.param_extraction import extract_params_from_text
+            from app.memory.session_memory import session_manager
             
-            # Use intent classifier only if needed (timeout protected in process_user_message)
-            # Here we'll use direct extraction results primarily
-            session_context = session_manager.get_session_context_for_intent(session_id)
+            params = extract_params_from_text(text)
             
-            # Build intent from direct extraction
-            intent = {
-                "action": direct_params.get("action") or "generate",
-                "num_rows": direct_params.get("num_rows"),
-                "domain": direct_params.get("domain"),
-                "columns": direct_params.get("columns", []),
-                "dataset_reference": None,
-                "model_preference": direct_params.get("model_type"),
-                "confidence": 0.8 if direct_params.get("num_rows") else 0.5
+            # Get session context
+            context = session_manager.get_context(self.session_id)
+            
+            # Check for reference dataset in context
+            reference_dataset_id = context.get("last_dataset_id")
+            
+            # Build SDV tool parameters
+            tool_params = {
+                "session_id": self.session_id,
+                "num_rows": params.get("num_rows") or 100,
+                "model_type": params.get("model_type") or "auto",
+                "domain": params.get("domain")
             }
             
-            # Check for reference dataset in session context
-            context = session_manager.get_context(session_id)
-            reference_dataset_id = None
-            if context.get("last_dataset_id"):
-                reference_dataset_id = str(context["last_dataset_id"])
-            elif intent.get("dataset_reference") == "last upload":
-                last_dataset = session_manager.get_last_dataset(session_id)
-                if last_dataset:
-                    reference_dataset_id = str(last_dataset["id"])
-            
-            # Extract params from intent or text
-            params = {}
-            if intent.get("num_rows"):
-                params["num_rows"] = intent["num_rows"]
-            elif self.sdv_tool._extract_params_from_text(text).get("num_rows"):
-                params["num_rows"] = self.sdv_tool._extract_params_from_text(text)["num_rows"]
-            
-            if intent.get("domain"):
-                params["domain"] = intent["domain"]
-            if intent.get("model_preference"):
-                params["model_type"] = intent["model_preference"]
-            
-            # Check what's missing
-            missing = []
-            if intent["action"] == "generate":
-                if not params.get("num_rows") and not reference_dataset_id:
-                    missing.append("number of rows")
-                
-                if not reference_dataset_id and not params.get("schema"):
-                    # Try to infer schema from context, intent, or text
-                    schema = None
-                    if context.get("last_schema"):
-                        schema = context["last_schema"]
-                        params["schema"] = schema
-                        logger.info(f"Using cached schema from context")
-                    elif intent.get("columns") and len(intent["columns"]) > 0:
-                        # Use columns from intent
-                        schema = {
-                            "columns": intent["columns"],
-                            "types": ["str"] * len(intent["columns"]),  # Default to str, will be detected
-                            "constraints": {}
-                        }
-                        params["schema"] = schema
-                        logger.info(f"Using columns from intent: {intent['columns']}")
-                    else:
-                        # Generate default schema based on domain
-                        domain = intent.get("domain") or "general"
-                        if domain != "general":
-                            logger.info(f"Generating default schema for domain: {domain}")
-                            schema = _generate_default_schema_for_domain(domain)
-                            params["schema"] = schema
-                            session_manager.update_context(session_id, {"last_schema": schema, "domain": domain})
-                        else:
-                            # Try to infer from text using schema reasoning (with timeout)
-                            try:
-                                logger.info(f"Attempting LLM schema inference for domain: {domain}")
-                                schema = infer_schema_from_prompt(text, domain)
-                                params["schema"] = schema
-                                session_manager.update_context(session_id, {"last_schema": schema, "domain": domain})
-                                logger.info(f"Schema inferred successfully: {len(schema.get('columns', []))} columns")
-                            except (TimeoutError, Exception) as e:
-                                logger.warning(f"Schema inference failed/timed out: {e}, generating default schema")
-                                # Fallback to domain-based default
-                                schema = _generate_default_schema_for_domain(domain)
-                                params["schema"] = schema
-            
-            # If critical info is missing, ask for clarification
-            if missing and intent["action"] == "generate":
-                clarification = generate_clarification_question(intent)
-                if clarification:
-                    return {"output": clarification}
-            
-            # We have enough info - proceed with generation
+            # Add schema or reference
             if reference_dataset_id:
-                params["reference_dataset_id"] = reference_dataset_id
+                tool_params["reference_dataset_id"] = str(reference_dataset_id)
+                logger.info(f"Using reference dataset: {reference_dataset_id}")
+            elif context.get("last_schema"):
+                tool_params["schema"] = context["last_schema"]
+                logger.info(f"Using cached schema: {context['last_schema'].get('description', 'N/A')}")
+            elif params.get("domain"):
+                # Generate default schema for domain
+                tool_params["schema"] = _generate_default_schema_for_domain(params["domain"])
+                logger.info(f"Generated default schema for domain: {params['domain']}")
+            else:
+                # Fallback to basic schema
+                tool_params["schema"] = {
+                    "columns": ["id", "value", "category"],
+                    "types": ["int", "float", "str"],
+                    "constraints": {}
+                }
+                logger.info("Using fallback basic schema")
             
-            if "num_rows" not in params:
-                # Try to extract from text one more time
-                text_params = self.sdv_tool._extract_params_from_text(text)
-                if text_params.get("num_rows"):
-                    params["num_rows"] = text_params["num_rows"]
-                else:
-                    params["num_rows"] = 100  # Default
-            
-            params.setdefault("session_id", session_id)
-            if "model_type" not in params:
-                params["model_type"] = "auto"
-            
-            # Run tool
+            # Call SDV tool
             try:
-                result_json_str = self.sdv_tool._run(json.dumps(params))
+                result_str = self.sdv_tool.run(json.dumps(tool_params))
+                result_json = json.loads(result_str)
                 
-                # Parse JSON response
-                try:
-                    result_json = json.loads(result_json_str)
-                except json.JSONDecodeError:
-                    # If not JSON, return as-is
-                    return {"output": result_json_str}
-                
-                # Format nice response for user
+                # Format user-friendly response
                 if result_json.get("status") == "success":
                     response = f"✅ Successfully generated {result_json.get('num_rows', 'N/A')} rows of synthetic data!\n\n"
                     response += f"📊 **Dataset Details:**\n"
@@ -290,74 +97,32 @@ def create_synthetic_agent(session_id: str):
                         response += f"- Dataset ID: {result_json.get('dataset_id')}\n"
                     response += f"\nThe data has been saved and is ready to use!"
                     
-                    # Store the full JSON in a special format so metadata extraction can find it
+                    # Embed metadata in HTML comment for extraction
                     response += f"\n\n<!--METADATA:{json.dumps(result_json)}-->"
-                elif result_json.get("status") == "error":
-                    response = f"❌ Error generating data: {result_json.get('message', 'Unknown error')}"
+                    
+                    return {"output": response}
                 else:
-                    response = json.dumps(result_json, indent=2)
-                    response += f"\n\n<!--METADATA:{json.dumps(result_json)}-->"
-                
-                return {"output": response}
+                    return {"output": f"❌ Error: {result_json.get('message', 'Unknown error')}"}
+                    
             except Exception as e:
-                logger.error(f"SimpleAgent generation failed: {e}", exc_info=True)
+                logger.error(f"SDV tool execution failed: {e}", exc_info=True)
                 return {
-                    "output": f"❌ I encountered an error while trying to generate the data: {str(e)}\n\n" +
-                              "Please check that you have uploaded a reference dataset or provided a complete schema with column names and types."
+                    "output": f"❌ Generation failed: {str(e)}\n\nPlease check that you have uploaded a dataset or provided a valid schema."
                 }
+    
+    logger.info(f"Created SimpleAgent for session: {session_id}")
+    return SimpleAgent(session_id)
 
-    logger.info(f"Using SimpleAgent fallback for session: {session_id}")
-    return SimpleAgent(tools)
 
-
-async def stream_agent(session_id: str, user_message: str, callback_handler) -> None:
-    """Stream agent tokens via provided callback handler."""
-    # Build streaming LLM bound to callback
-    llm = get_streaming_llm(callbacks=[callback_handler])
-
-    memory = session_manager.get_memory(session_id)
-    sdv_tool = SyntheticDataTool()
-    viz_tool = VisualizationTool()
-    tools = [sdv_tool, viz_tool]
-
-    prompt = ChatPromptTemplate.from_messages([
-        ("system", AGENT_SYSTEM_PROMPT),
-        MessagesPlaceholder(variable_name="chat_history"),
-        ("human", "{input}"),
-        MessagesPlaceholder(variable_name="agent_scratchpad")
-    ])
-
-    if AgentExecutor is not None:
-        agent = create_structured_chat_agent(llm=llm, tools=tools, prompt=prompt)
-        agent_executor = AgentExecutor(
-            agent=agent,
-            tools=tools,
-            memory=memory,
-            verbose=True,
-            max_iterations=5,
-            handle_parsing_errors=True,
-            return_intermediate_steps=False,
-        )
-        await agent_executor.ainvoke({"input": user_message})
-    else:
-        # Minimal fallback: run SDV tool once and call callback with result text
-        tool = SyntheticDataTool()
-        params = tool._extract_params_from_text(user_message)
-        if "num_rows" not in params:
-            params["num_rows"] = 5
-        params.setdefault("schema", {"columns": ["id", "value"], "types": ["int", "float"], "constraints": {}})
-        params.setdefault("session_id", session_id)
-        result = tool._run(json.dumps(params))
-        # Send whole JSON as a single chunk
-        await callback_handler.on_llm_new_token(result)  # type: ignore
-
-def process_user_message(session_id: str, user_message: str) -> dict:
+def process_user_message(session_id: str, user_message: str, file_url: Optional[str] = None, dataset_id: Optional[str] = None) -> dict:
     """
     Process user message through the agent with intent classification and persistence
     
     Args:
         session_id: Session identifier
         user_message: User's input message
+        file_url: Optional Supabase Storage URL for uploaded file
+        dataset_id: Optional dataset ID from direct upload (alternative to file_url)
         
     Returns:
         Dictionary with response and metadata
@@ -405,6 +170,57 @@ def process_user_message(session_id: str, user_message: str) -> dict:
                 "session_id": session_id
             }
         
+        # If dataset_id provided (from direct upload), load dataset from database
+        if dataset_id:
+            try:
+                from app.services.file_manager import file_manager
+                from uuid import UUID
+                
+                # Load dataset from database
+                dataset = file_manager.get_dataset_by_id(UUID(dataset_id))
+                
+                if dataset:
+                    # Store dataset info in session context
+                    session_manager.update_context(session_id, {
+                        "last_dataset_id": dataset_id,
+                        "last_dataset_path": dataset.get("file_path"),
+                        "last_schema": dataset.get("schema_json")
+                    })
+                    
+                    logger.info(f"Loaded existing dataset from database: {dataset.get('filename')} (ID: {dataset_id})")
+                else:
+                    logger.warning(f"Dataset ID {dataset_id} not found in database")
+            except Exception as e:
+                logger.error(f"Failed to load dataset from database: {e}")
+                # Continue with message processing even if dataset load fails
+        
+        # If file_url provided, process file upload first (Supabase Storage)
+        elif file_url:
+            try:
+                from app.services.file_manager import file_manager
+                import os
+                # Extract filename from URL or use default
+                filename = os.path.basename(file_url.split('?')[0]) or "uploaded_file.csv"
+                
+                # Download and process file from Supabase Storage
+                result = file_manager.upload_dataset(
+                    file_url=file_url,
+                    filename=filename,
+                    session_id=session_id
+                )
+                
+                # Store dataset info in session context
+                session_manager.update_context(session_id, {
+                    "last_dataset_id": result["dataset_id"],
+                    "last_dataset_path": result["file_path"],
+                    "last_schema": result["schema"]
+                })
+                
+                logger.info(f"Processed file upload from Supabase Storage: {filename}")
+            except Exception as e:
+                logger.error(f"Failed to process file from Supabase Storage: {e}")
+                # Continue with message processing even if file upload fails
+        
         # Save user message to database
         session_manager.save_message_to_db(session_id, "user", user_message)
         
@@ -413,7 +229,7 @@ def process_user_message(session_id: str, user_message: str) -> dict:
         
         # Direct parameter extraction for simple requests (fast path before LLM)
         logger.info("Attempting direct parameter extraction...")
-        direct_params = _extract_params_directly(user_message)
+        direct_params = extract_params_from_text(user_message)
         logger.info(f"Direct extraction result: num_rows={direct_params.get('num_rows')}, domain={direct_params.get('domain')}, action={direct_params.get('action')}")
         
         # If we have enough info directly, skip LLM classification for speed
@@ -519,14 +335,13 @@ def process_user_message(session_id: str, user_message: str) -> dict:
                 logger.error(f"Agent invoke failed: {e}")
                 raise
         
-        # Use thread pool with timeout for agent execution (max 50 seconds)
-        from app.core.llm_setup import _executor
+        # Use thread pool with timeout for agent execution
         future = _executor.submit(run_agent_with_timeout)
         try:
-            result = future.result(timeout=50.0)
+            result = future.result(timeout=float(AGENT_EXECUTION_TIMEOUT))
             logger.info("Agent invoke completed successfully")
         except concurrent.futures.TimeoutError:
-            logger.error("Agent invoke timed out after 50 seconds")
+            logger.error(f"Agent invoke timed out after {AGENT_EXECUTION_TIMEOUT} seconds")
             return {
                 "response": "⏱️ The request is taking longer than expected. This might be due to a large dataset or complex generation. Please try:\n\n" \
                            "1. Reducing the number of rows\n" \
@@ -583,6 +398,7 @@ def process_user_message(session_id: str, user_message: str) -> dict:
             "session_id": session_id
         }
 
+
 def _generate_default_schema_for_domain(domain: str) -> dict:
     """Generate a default schema based on domain without LLM"""
     domain_schemas = {
@@ -626,103 +442,6 @@ def _generate_default_schema_for_domain(domain: str) -> dict:
     logger.info(f"Generated default schema for {domain}: {default['description']}")
     return default
 
-def _extract_params_directly(message: str) -> dict:
-    """
-    Fast direct parameter extraction without LLM for simple requests.
-    Returns dict with action, num_rows, domain, columns, model_type if detected.
-    """
-    text_lower = message.lower()
-    params = {"action": None, "num_rows": None, "domain": None, "columns": [], "model_type": None}
-    
-    # Detect action
-    if any(word in text_lower for word in ["generate", "create", "make", "produce"]):
-        params["action"] = "generate"
-    elif any(word in text_lower for word in ["analyze", "examine"]):
-        params["action"] = "analyze"
-    elif any(word in text_lower for word in ["visualize", "plot", "chart"]):
-        params["action"] = "visualize"
-    else:
-        params["action"] = "question"
-    
-    # Extract num_rows - multiple patterns
-    row_patterns = [
-        (r"(\d+)\s*(k|thousand)", lambda m: int(m.group(1)) * 1000),
-        (r"(\d+)\s*rows?", lambda m: int(m.group(1))),
-        (r"generate\s+(\d+)", lambda m: int(m.group(1))),
-        (r"(\d+)\s*(synthetic|data)", lambda m: int(m.group(1))),
-        (r"(\d+)", lambda m: int(m.group(1))),  # Last resort: any number
-    ]
-    for pattern, converter in row_patterns:
-        match = re.search(pattern, text_lower)
-        if match:
-            try:
-                params["num_rows"] = converter(match)
-                break
-            except (ValueError, IndexError):
-                continue
-    
-    # Extract domain
-    domain_keywords = {
-        "healthcare": ["health", "medical", "patient", "hospital", "doctor", "healthcare"],
-        "finance": ["finance", "financial", "bank", "loan", "credit", "transaction", "banking"],
-        "retail": ["retail", "store", "product", "customer", "sales"],
-        "ecommerce": ["ecommerce", "e-commerce", "online", "shop", "order", "purchase"]
-    }
-    for domain, keywords in domain_keywords.items():
-        if any(keyword in text_lower for keyword in keywords):
-            params["domain"] = domain
-            break
-    
-    # Extract model type
-    if "ctgan" in text_lower:
-        params["model_type"] = "ctgan"
-    elif "copulagan" in text_lower:
-        params["model_type"] = "copulagan"
-    elif "gaussian" in text_lower:
-        params["model_type"] = "gaussian_copula"
-    
-    # Extract basic columns mentioned
-    column_keywords = ["id", "name", "age", "email", "phone", "address", "date", "price", "amount", "category"]
-    for keyword in column_keywords:
-        if keyword in text_lower:
-            params["columns"].append(keyword)
-    
-    logger.info(f"Direct extraction: {params}")
-    return params
-
-def extract_intent(message: str) -> dict:
-    """Extract user intent from message"""
-    message_lower = message.lower()
-    
-    intent = {
-        "action": None,
-        "num_rows": None,
-        "model": None
-    }
-    
-    # Detect action
-    if any(word in message_lower for word in ["generate", "create", "make", "produce"]):
-        intent["action"] = "generate"
-    elif any(word in message_lower for word in ["visualize", "plot", "chart", "show", "compare"]):
-        intent["action"] = "visualize"
-    
-    # Extract number of rows
-    row_match = re.search(r"(\d+)\s*(k|thousand|rows?|records?|entries?)", message_lower)
-    if row_match:
-        num = int(row_match.group(1))
-        if 'k' in row_match.group(2) or 'thousand' in row_match.group(2):
-            num *= 1000
-        intent["num_rows"] = num
-    
-    # Extract model preference
-    if "ctgan" in message_lower:
-        intent["model"] = "ctgan"
-    elif "copulagan" in message_lower:
-        intent["model"] = "copulagan"
-    elif "gaussian" in message_lower or "copula" in message_lower:
-        intent["model"] = "gaussian_copula"
-    
-    return intent
 
 def extract_metadata_from_response(response: str) -> dict:
     """Extract metadata (file paths, dataset IDs, stats) from agent response"""

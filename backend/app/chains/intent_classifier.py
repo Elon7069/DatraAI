@@ -1,11 +1,10 @@
 """
-Intent classification chain for understanding user requests
+Intent classification for understanding user requests (using direct OpenAI API)
 """
-from langchain_core.prompts import PromptTemplate
-from langchain_core.output_parsers import PydanticOutputParser
 from pydantic import BaseModel, Field
 from typing import List, Optional, Dict, Any
-from app.core.llm_setup import get_llm
+from app.core.llm_setup import get_intent_classification
+from app.core.config import INTENT_CLASSIFICATION_TIMEOUT
 import json
 import logging
 import re
@@ -23,17 +22,10 @@ class UserIntent(BaseModel):
     confidence: float = Field(description="Confidence score 0-1")
     clarification_needed: List[str] = Field(default=[], description="Missing information that needs clarification")
 
-# Intent classification prompt template
-INTENT_PROMPT_TEMPLATE = """You are an expert at understanding user intent for synthetic data generation tasks.
+# Intent classification system prompt
+INTENT_SYSTEM_PROMPT = """You are an expert at understanding user intent for synthetic data generation tasks.
 
 Analyze the user's message and classify their intent with high accuracy.
-
-User Message: {user_message}
-
-Context (if available):
-- Session has uploaded datasets: {has_datasets}
-- Last dataset filename: {last_dataset}
-- Domain context: {domain_context}
 
 Classify the intent and extract key parameters:
 
@@ -70,12 +62,11 @@ Examples:
 - "How does this compare to real data?" → action: compare
 - "What's the best model for this?" → action: question
 
-Respond with valid JSON only. No explanation, no markdown, just the JSON object.
-"""
+Respond with valid JSON only. No explanation, no markdown, just the JSON object."""
 
 def classify_intent(user_message: str, session_context: Dict[str, Any] = None) -> Dict[str, Any]:
     """
-    Classify user intent from message
+    Classify user intent from message using direct OpenAI API
     
     Args:
         user_message: User's input message
@@ -85,32 +76,27 @@ def classify_intent(user_message: str, session_context: Dict[str, Any] = None) -
         Dictionary with classified intent and extracted parameters
     """
     try:
-        # Get LLM with low temperature for consistent classification
-        llm = get_llm(temperature=0.1)
-        
-        # Create prompt template
-        prompt = PromptTemplate(
-            input_variables=["user_message", "has_datasets", "last_dataset", "domain_context"],
-            template=INTENT_PROMPT_TEMPLATE
-        )
-        
-        # Prepare context
+        # Prepare context information
         has_datasets = "yes" if session_context and session_context.get("has_datasets") else "no"
         last_dataset = session_context.get("last_dataset", "none") if session_context else "none"
         domain_context = session_context.get("domain", "unknown") if session_context else "unknown"
         
-        # Format prompt and invoke LLM directly with timeout
-        formatted_prompt = prompt.format(
-            user_message=user_message,
-            has_datasets=has_datasets,
-            last_dataset=last_dataset,
-            domain_context=domain_context
-        )
+        # Build user message with context
+        context_info = f"""
+Context (if available):
+- Session has uploaded datasets: {has_datasets}
+- Last dataset filename: {last_dataset}
+- Domain context: {domain_context}
+
+User Message: {user_message}"""
         
-        # Invoke LLM with timeout protection (8 seconds for intent classification)
-        from app.core.llm_setup import safe_llm_invoke
+        # Call OpenAI with intent classification
         try:
-            result = safe_llm_invoke(llm, formatted_prompt, timeout=8.0)
+            result = get_intent_classification(
+                user_message=context_info,
+                system_prompt=INTENT_SYSTEM_PROMPT,
+                timeout=float(INTENT_CLASSIFICATION_TIMEOUT)
+            )
         except (TimeoutError, Exception) as e:
             logger.warning(f"LLM intent classification timed out or failed: {e}, using fallback")
             raise  # Let caller handle fallback

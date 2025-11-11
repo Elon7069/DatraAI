@@ -1,8 +1,0 @@
-Metadata-Version: 2.1
-Name: synthgen_backend
-Version: 1.0.0
-Requires-Dist: fastapi
-Requires-Dist: uvicorn
-Requires-Dist: python-multipart
-Requires-Dist: pandas
-Requires-Dist: sdv

@@ -1,18 +1,7 @@
 """
 Enhanced Session Memory - Manages conversation history and context with Supabase persistence
+(No LangChain dependencies)
 """
-from langchain_core.chat_history import InMemoryChatMessageHistory
-from langchain_core.messages import HumanMessage, AIMessage
-
-# Simple wrapper to mimic ConversationBufferMemory interface for LangChain v1.0+
-class ConversationBufferMemory:
-    """Simple memory wrapper compatible with LangChain v1.0+"""
-    def __init__(self, memory_key="chat_history", return_messages=True, max_token_limit=2000):
-        self.memory_key = memory_key
-        self.return_messages = return_messages
-        self.max_token_limit = max_token_limit
-        self.chat_memory = InMemoryChatMessageHistory()
-
 from typing import Dict, Optional, Any, List
 import json
 import logging
@@ -21,6 +10,35 @@ from app.db.repositories import chat_repo, session_repo, dataset_repo
 from app.db.models import ChatMessage, SessionContext
 
 logger = logging.getLogger(__name__)
+
+class SimpleSessionMemory:
+    """Simple in-memory chat history storage (replaces LangChain's ConversationBufferMemory)"""
+    
+    def __init__(self, max_messages: int = 20):
+        self.messages: List[Dict[str, str]] = []
+        self.max_messages = max_messages
+    
+    def add_message(self, role: str, content: str):
+        """Add a message to history"""
+        self.messages.append({
+            "role": role,
+            "content": content,
+            "timestamp": datetime.now().isoformat()
+        })
+        
+        # Keep only recent messages
+        if len(self.messages) > self.max_messages:
+            self.messages = self.messages[-self.max_messages:]
+    
+    def get_messages(self, limit: Optional[int] = None) -> List[Dict[str, str]]:
+        """Get message history"""
+        if limit:
+            return self.messages[-limit:]
+        return self.messages
+    
+    def clear(self):
+        """Clear all messages"""
+        self.messages = []
 
 class SessionMemoryManager:
     """Manages conversation memory and session-specific context with Supabase persistence"""
@@ -39,11 +57,7 @@ class SessionMemoryManager:
             # If not found in DB or persistence disabled, create new
             if session_id not in self.sessions:
                 self.sessions[session_id] = {
-                    "memory": ConversationBufferMemory(
-                        memory_key="chat_history",
-                        return_messages=True,
-                        max_token_limit=2000
-                    ),
+                    "memory": SimpleSessionMemory(max_messages=20),
                     "context": {
                         "last_schema": None,
                         "domain": None,
@@ -59,7 +73,7 @@ class SessionMemoryManager:
         
         return self.sessions[session_id]
     
-    def get_memory(self, session_id: str) -> ConversationBufferMemory:
+    def get_memory(self, session_id: str) -> SimpleSessionMemory:
         """Get conversation memory for session"""
         session = self.get_or_create_session(session_id)
         return session["memory"]
@@ -78,7 +92,7 @@ class SessionMemoryManager:
         if self._persist_enabled:
             self._save_context_to_db(session_id)
         
-        logger.info(f"Updated context for session {session_id}: {updates.keys()}")
+        logger.info(f"Updated context for session {session_id}: {list(updates.keys())}")
     
     def clear_session(self, session_id: str):
         """Clear session memory and context"""
@@ -91,13 +105,15 @@ class SessionMemoryManager:
         
         logger.info(f"Cleared session: {session_id}")
     
-    def get_chat_history(self, session_id: str) -> list:
+    def get_chat_history(self, session_id: str) -> List[Dict[str, str]]:
         """Get chat history for session"""
         memory = self.get_memory(session_id)
-        try:
-            return memory.chat_memory.messages
-        except:
-            return []
+        return memory.get_messages()
+    
+    def add_message(self, session_id: str, role: str, content: str):
+        """Add message to session history"""
+        memory = self.get_memory(session_id)
+        memory.add_message(role, content)
     
     def has_active_schema(self, session_id: str) -> bool:
         """Check if session has an active schema"""
@@ -129,6 +145,10 @@ class SessionMemoryManager:
             return
         
         try:
+            # Also add to in-memory storage
+            self.add_message(session_id, role, content)
+            
+            # Save to database
             message = ChatMessage(
                 session_id=session_id,
                 role=role,
@@ -157,18 +177,11 @@ class SessionMemoryManager:
                 chat_history = chat_repo.get_recent_messages(session_id, 20)  # Last 20 messages
                 
                 # Create memory and populate with history
-                memory = ConversationBufferMemory(
-                    memory_key="chat_history",
-                    return_messages=True,
-                    max_token_limit=2000
-                )
+                memory = SimpleSessionMemory(max_messages=20)
                 
                 # Add messages to memory in chronological order
                 for msg in reversed(chat_history):  # Reverse to get chronological order
-                    if msg["role"] == "user":
-                        memory.chat_memory.add_message(HumanMessage(content=msg["content"]))
-                    elif msg["role"] == "assistant":
-                        memory.chat_memory.add_message(AIMessage(content=msg["content"]))
+                    memory.add_message(msg["role"], msg["content"])
                 
                 # Create session
                 self.sessions[session_id] = {
@@ -210,7 +223,22 @@ class SessionMemoryManager:
             "last_schema": context.get("last_schema"),
             "last_model": context.get("last_model")
         }
+    
+    def get_formatted_history_for_llm(self, session_id: str, limit: int = 10) -> List[Dict[str, str]]:
+        """Get chat history formatted for OpenAI API (with role/content)"""
+        messages = self.get_chat_history(session_id)
+        if limit:
+            messages = messages[-limit:]
+        
+        # Format for OpenAI API
+        formatted = []
+        for msg in messages:
+            formatted.append({
+                "role": "user" if msg["role"] == "user" else "assistant",
+                "content": msg["content"]
+            })
+        
+        return formatted
 
 # Global session manager instance
 session_manager = SessionMemoryManager()
-

@@ -4,11 +4,12 @@ Chat API Routes - FastAPI endpoints for conversational agent
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 from typing import Optional, Dict, Any
-from app.agents.synthetic_agent import process_user_message, stream_agent
+from app.agents.synthetic_agent import process_user_message
 from app.memory.session_memory import session_manager
 from app.services.file_manager import file_manager
 from app.db.repositories import dataset_repo, job_repo
 from app.db.models import ChatResponse, DatasetResponse, JobResponse
+from app.core.config import CHAT_REQUEST_TIMEOUT
 import logging
 import os
 import asyncio
@@ -22,12 +23,8 @@ class ChatRequest(BaseModel):
     """Chat request model"""
     message: str
     session_id: str
-
-class ChatResponse(BaseModel):
-    """Chat response model"""
-    response: str
-    metadata: Dict[str, Any]
-    session_id: str
+    file_url: Optional[str] = None  # Optional Supabase Storage URL
+    dataset_id: Optional[str] = None  # Optional dataset ID from direct upload
 
 @router.post("", response_model=ChatResponse)  # Matches /chat (no trailing slash)
 @router.post("/", response_model=ChatResponse)  # Also matches /chat/ (with trailing slash)
@@ -47,13 +44,13 @@ async def chat(request: ChatRequest):
     try:
         logger.info(f"Chat request from session {request.session_id}: {request.message[:100]}")
         
-        # Process message through agent with overall timeout (60 seconds max)
+        # Process message through agent with overall timeout
         from app.core.llm_setup import _executor
-        future = _executor.submit(process_user_message, request.session_id, request.message)
+        future = _executor.submit(process_user_message, request.session_id, request.message, request.file_url, request.dataset_id)
         try:
-            result = future.result(timeout=60.0)
+            result = future.result(timeout=float(CHAT_REQUEST_TIMEOUT))
         except concurrent.futures.TimeoutError:
-            logger.error(f"Chat request timed out after 60 seconds for session {request.session_id}")
+            logger.error(f"Chat request timed out after {CHAT_REQUEST_TIMEOUT} seconds for session {request.session_id}")
             return ChatResponse(
                 response="⏱️ Your request is taking too long to process. This might be due to:\n\n"
                         "• Large dataset generation\n"
@@ -63,7 +60,7 @@ async def chat(request: ChatRequest):
                         "• Reducing the number of rows\n"
                         "• Using a simpler request\n"
                         "• Trying again later",
-                metadata={"error": "request_timeout", "timeout_seconds": 60},
+                metadata={"error": "request_timeout", "timeout_seconds": CHAT_REQUEST_TIMEOUT},
                 session_id=request.session_id
             )
         

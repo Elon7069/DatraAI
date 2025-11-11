@@ -4,11 +4,13 @@ File upload management system for datasets
 import os
 import pandas as pd
 import logging
+import requests
 from typing import Optional, Dict, Any, List
 from datetime import datetime
 from uuid import UUID
 import chardet
 from app.core.config import UPLOAD_DIR
+from app.core.error_handler import handle_operation_with_degradation, log_operation
 from app.db.models import DatasetUpload
 from app.db.repositories import dataset_repo
 
@@ -21,18 +23,78 @@ class FileManager:
         self.upload_dir = UPLOAD_DIR
         os.makedirs(self.upload_dir, exist_ok=True)
     
-    def upload_dataset(self, file_content: bytes, filename: str, session_id: str) -> Dict[str, Any]:
+    def download_from_supabase(self, file_url: str, session_id: str) -> Optional[bytes]:
+        """
+        Download file from Supabase Storage public URL
+        
+        Args:
+            file_url: Public URL from Supabase Storage
+            session_id: Session identifier for logging
+            
+        Returns:
+            File content as bytes, or None if download failed
+        """
+        try:
+            log_operation("download_from_supabase", session_id, "STARTED", f"URL: {file_url[:50]}...")
+            
+            # Download file from public URL
+            response = requests.get(file_url, timeout=30)
+            response.raise_for_status()
+            
+            file_content = response.content
+            log_operation("download_from_supabase", session_id, "SUCCESS", f"Downloaded {len(file_content)} bytes")
+            return file_content
+            
+        except Exception as e:
+            log_operation("download_from_supabase", session_id, "FAILED", str(e))
+            logger.error(f"Failed to download from Supabase Storage: {e}")
+            return None
+    
+    def upload_dataset(
+        self, 
+        file_content: Optional[bytes] = None, 
+        filename: Optional[str] = None, 
+        session_id: Optional[str] = None,
+        file_url: Optional[str] = None
+    ) -> Dict[str, Any]:
         """
         Upload and process a dataset file
         
         Args:
-            file_content: File content as bytes
-            filename: Original filename
-            session_id: Session identifier
+            file_content: File content as bytes (optional if file_url provided)
+            filename: Original filename (required)
+            session_id: Session identifier (required)
+            file_url: Supabase Storage URL (optional, will download if provided)
             
         Returns:
-            Dictionary with dataset metadata and ID
+            Dictionary with dataset metadata and ID, including status and source
         """
+        if not filename:
+            raise ValueError("filename is required")
+        if not session_id:
+            raise ValueError("session_id is required")
+        if not file_content and not file_url:
+            raise ValueError("Either file_content or file_url must be provided")
+        
+        # If file_url provided, download from Supabase Storage first
+        if file_url and not file_content:
+            result = handle_operation_with_degradation(
+                operation_name="download_file_from_supabase",
+                session_id=session_id,
+                primary_operation=lambda: self.download_from_supabase(file_url, session_id),
+                fallback_operation=None,
+                retry_transient=True,
+                max_retries=2
+            )
+            
+            if result["status"] == "success":
+                file_content = result["data"]
+            elif result["status"] == "error":
+                # If download fails, raise error (no fallback for file download)
+                raise RuntimeError(f"Failed to download file from Supabase: {result.get('error', 'Unknown error')}")
+            else:
+                raise RuntimeError(f"Unexpected result status: {result['status']}")
+        
         try:
             # Create session-specific directory
             session_dir = os.path.join(self.upload_dir, session_id)
@@ -84,7 +146,8 @@ class FileManager:
                 "row_count": dataset.row_count,
                 "column_count": dataset.column_count,
                 "schema": schema_json,
-                "file_path": file_path
+                "file_path": file_path,
+                "source": "supabase_storage" if file_url else "direct_upload"
             }
             
         except Exception as e:
@@ -115,16 +178,34 @@ class FileManager:
                 return None
             
             file_path = dataset['file_path']
-            if not os.path.exists(file_path):
-                logger.error(f"Dataset file not found: {file_path}")
-                return None
             
-            # Detect encoding
-            with open(file_path, 'rb') as f:
-                content = f.read()
-            encoding = chardet.detect(content)['encoding'] or 'utf-8'
+            # Check if file_path is a URL (Supabase Storage) or local path
+            if file_path.startswith('http://') or file_path.startswith('https://'):
+                # Download from Supabase Storage
+                file_content = self.download_from_supabase(file_path, dataset.get('session_id', 'unknown'))
+                if not file_content:
+                    logger.error(f"Failed to download dataset from URL: {file_path}")
+                    return None
+            else:
+                # Load from local file system
+                # Handle legacy paths: /outputs/filename -> SDV_OUTPUT_DIR/filename
+                actual_path = file_path
+                if file_path.startswith('/outputs/'):
+                    from app.core.config import SDV_OUTPUT_DIR
+                    filename = file_path.replace('/outputs/', '')
+                    actual_path = os.path.join(SDV_OUTPUT_DIR, filename)
+                    logger.info(f"Converting legacy path {file_path} to {actual_path}")
+                
+                if not os.path.exists(actual_path):
+                    logger.error(f"Dataset file not found: {actual_path} (original: {file_path})")
+                    return None
+                
+                with open(actual_path, 'rb') as f:
+                    file_content = f.read()
             
-            return self._load_dataframe(content, encoding, dataset['filename'])
+            # Detect encoding and load DataFrame
+            encoding = chardet.detect(file_content)['encoding'] or 'utf-8'
+            return self._load_dataframe(file_content, encoding, dataset['filename'])
             
         except Exception as e:
             logger.error(f"Failed to load dataset data: {e}")

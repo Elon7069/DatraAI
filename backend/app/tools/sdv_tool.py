@@ -1,7 +1,6 @@
 """
-SDV Tool - Wraps SDV synthetic data generation as LangChain Tool
+SDV Tool - Synthetic data generation using SDV (no LangChain dependencies)
 """
-from langchain.tools import BaseTool
 from typing import Optional, Dict, Any
 from pydantic import BaseModel, Field
 import pandas as pd
@@ -29,11 +28,12 @@ class SDVInput(BaseModel):
     domain: Optional[str] = Field(default=None, description="Optional domain to aid automatic model selection")
     mode: Optional[str] = Field(default="sync", description="'sync' blocks; 'async' runs in background and returns task_id")
 
-class SyntheticDataTool(BaseTool):
-    """LangChain tool for generating synthetic data using SDV"""
+class SyntheticDataTool:
+    """Simple tool for generating synthetic data using SDV (no LangChain)"""
     
-    name: str = "generate_synthetic_data"
-    description: str = """Generates synthetic tabular data using SDV models (CTGAN, GaussianCopula, CopulaGAN).
+    def __init__(self):
+        self.name = "generate_synthetic_data"
+        self.description = """Generates synthetic tabular data using SDV models (CTGAN, GaussianCopula, CopulaGAN).
     Input JSON fields:
     - schema: {columns: [...], types: [...], constraints: {...}} (optional if reference_dataset_id provided)
     - num_rows: integer number of rows
@@ -55,6 +55,10 @@ class SyntheticDataTool(BaseTool):
     3) Fast generation: {"reference_dataset_id": "123e4567-e89b-12d3-a456-426614174000", "num_rows": 10000, "model_type": "gaussian_copula"}
     
     Returns: JSON with file_path, dataset_id, model_used, and summary statistics"""
+    
+    def run(self, query: str) -> str:
+        """Public run method (replacing _run from BaseTool)"""
+        return self._run(query)
     
     def _run(self, query: str) -> str:
         """Execute synthetic data generation with robust error handling"""
@@ -223,7 +227,7 @@ class SyntheticDataTool(BaseTool):
                         generated_dataset = DatasetUpload(
                             session_id=job.session_id,
                             filename=filename,
-                            file_path=f"/outputs/{filename}",  # Use URL path for frontend access
+                            file_path=filepath,  # Store actual filesystem path
                             schema_json=self._detect_schema_from_df(synthetic_df),
                             row_count=len(synthetic_df),
                             column_count=len(synthetic_df.columns),
@@ -298,7 +302,7 @@ class SyntheticDataTool(BaseTool):
                     generated_dataset = DatasetUpload(
                         session_id=session_id,
                         filename=filename,
-                        file_path=f"/outputs/{filename}",  # Use URL path for frontend access
+                        file_path=filepath,  # Store actual filesystem path
                         schema_json=self._detect_schema_from_df(synthetic_df),
                         row_count=len(synthetic_df),
                         column_count=len(synthetic_df.columns),

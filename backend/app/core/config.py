@@ -65,3 +65,9 @@ os.makedirs(UPLOAD_DIR, exist_ok=True)
 BACKEND_URL = os.getenv("BACKEND_URL", "http://localhost:8000")
 FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:3000")
 
+# Timeout Configuration (in seconds)
+INTENT_CLASSIFICATION_TIMEOUT = int(os.getenv("INTENT_CLASSIFICATION_TIMEOUT", "8"))
+AGENT_EXECUTION_TIMEOUT = int(os.getenv("AGENT_EXECUTION_TIMEOUT", "50"))
+CHAT_REQUEST_TIMEOUT = int(os.getenv("CHAT_REQUEST_TIMEOUT", "60"))
+STREAM_TIMEOUT = int(os.getenv("STREAM_TIMEOUT", "180"))
+

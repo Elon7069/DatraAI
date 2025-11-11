@@ -1,14 +1,16 @@
 fastapi
-uvicorn
+uvicorn[standard]
+gunicorn
 python-multipart
 pandas
 sdv
+copulas>=0.12.3
+rdt>=1.0.0
+cloudpickle
+tqdm
 PyPDF2
 chardet
 openpyxl
-langchain>=0.2.0
-langchain-openai
-langchain-community
 openai>=1.0.0
 tiktoken
 python-dotenv
@@ -19,3 +21,5 @@ sse-starlette
 supabase
 scipy
 numpy
+pydantic>=2.0.0
+

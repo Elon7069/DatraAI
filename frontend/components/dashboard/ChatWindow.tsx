@@ -36,6 +36,8 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
   const [chatId, setChatId] = useState<string | null>(null)
   const [isGenerating, setIsGenerating] = useState(false)
   const [uploadedFile, setUploadedFile] = useState<File | null>(null)
+  const [uploadedFileUrl, setUploadedFileUrl] = useState<string | null>(null)
+  const [uploadedDatasetId, setUploadedDatasetId] = useState<string | null>(null)
   const [inputText, setInputText] = useState('')
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null)
   const [editContent, setEditContent] = useState('')
@@ -172,6 +174,9 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
       content: 'Hi! I\'m your AI synthetic data assistant. I can help you generate privacy-safe synthetic data. 🎲\n\nYou can:\n- Describe what kind of data you need (e.g., "Generate 1000 healthcare records with patient info")\n- Upload a CSV file and ask me to generate similar synthetic data\n- Ask questions about synthetic data generation\n\nWhat would you like to create?',
       timestamp: Date.now()
     }])
+    setUploadedFile(null)
+    setUploadedFileUrl(null)
+    setUploadedDatasetId(null)
     toast.success('Chat history cleared')
   }
 
@@ -234,6 +239,7 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
     
     // Upload file to Supabase storage if configured
     let publicUrl: string | null = null
+    let uploadFailed = false
     try {
       const { isSupabaseConfigured } = await import('@/lib/supabase')
       const cid = await ensureChatId()
@@ -242,10 +248,43 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
         const path = `chat-uploads/${user?.id || 'anon'}/${cid}/${Date.now()}-${file.name}`
         publicUrl = await uploadPublicFile(bucket, path, file, file.type || 'text/csv')
       }
-    } catch (_) {
-      // ignore upload error
+    } catch (error) {
+      // Supabase upload failed - will fallback to direct upload
+      uploadFailed = true
+      console.warn('Supabase upload failed, will use direct upload fallback:', error)
+    }
+    
+    // Fallback: If Supabase upload failed, upload directly to backend
+    if (uploadFailed && !publicUrl) {
+      try {
+        const apiBase = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000').replace(/\/$/, '')
+        const cid = await ensureChatId()
+        const formData = new FormData()
+        formData.append('file', file)
+        formData.append('session_id', cid || 'default')
+        
+        const uploadResponse = await axios.post(`${apiBase}/upload`, formData, {
+          headers: { 'Content-Type': 'multipart/form-data' },
+          timeout: 30000
+        })
+        
+        // Direct upload succeeded - store dataset_id for subsequent chat requests
+        if (uploadResponse.data?.dataset_id) {
+          setUploadedDatasetId(uploadResponse.data.dataset_id)
+          console.log('Direct upload successful, dataset_id:', uploadResponse.data.dataset_id)
+          toast.info('File uploaded directly to backend (Supabase Storage unavailable)')
+        }
+      } catch (directUploadError) {
+        console.error('Direct upload also failed:', directUploadError)
+        toast.error('File upload failed. Please try again.')
+      }
     }
 
+    // Store file URL for use in chat requests
+    if (publicUrl) {
+      setUploadedFileUrl(publicUrl)
+    }
+    
     await addMessage({
       id: `${Date.now()}-${Math.random()}`,
       type: 'assistant',
@@ -383,12 +422,25 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
       console.log('Using regular POST endpoint')
       useStreaming = false
       
+      // Include file_url or dataset_id if a file was uploaded
+      const requestBody: { message: string; session_id: string; file_url?: string; dataset_id?: string } = {
+        message: userMessage,
+        session_id: cid || 'default'
+      }
+      
+      // If we have an uploaded file URL (Supabase Storage), include it in the request
+      if (uploadedFileUrl) {
+        requestBody.file_url = uploadedFileUrl
+      }
+      
+      // If we have a dataset_id (from direct upload), include it in the request
+      if (uploadedDatasetId) {
+        requestBody.dataset_id = uploadedDatasetId
+      }
+      
       const response = await axios.post(
           `${apiBase}/chat`,
-          {
-            message: userMessage,
-            session_id: cid || 'default'
-          },
+          requestBody,
           {
             timeout: 180000, // 3 minutes for LLM + SDV processing
             signal: abortControllerRef.current.signal,
@@ -399,6 +451,15 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
       const agentResponse = response.data
       assistantMessage = agentResponse.response || 'I received your message.'
       metadata = agentResponse.metadata || {}
+      
+      // Check for degraded response and notify user
+      if (metadata.degraded || metadata.warning) {
+        const warningMsg = metadata.warning || 'Service is running in degraded mode. Some features may be limited.'
+        toast.warning(warningMsg, {
+          duration: 6000,
+          description: 'Data may not persist across sessions.'
+        })
+      }
       
       const processingTime = Date.now() - startTime
       
@@ -419,33 +480,39 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
       }
 
       // If agent generated data, fetch and display it
+      let dataPackage: any = null
       if (hasGeneratedData) {
         console.log('🎉 Data generated! Metadata:', metadata)
+        console.log('🔍 File path from metadata:', metadata.file_path)
+        console.log('🔍 Dataset ID from metadata:', metadata.dataset_id)
         toast.success('Synthetic data generated by AI agent!')
         
         // Fetch the generated CSV data to display
         try {
           const fileUrl = metadata.file_path
-          console.log('File URL:', fileUrl)
+          console.log('📂 File URL:', fileUrl)
           if (fileUrl) {
             // Convert relative path to full URL
             const fullUrl = fileUrl.startsWith('http') ? fileUrl : `${apiBase}${fileUrl.startsWith('/') ? '' : '/'}${fileUrl}`
-            console.log('Fetching generated data from:', fullUrl)
+            console.log('🌐 Fetching generated data from:', fullUrl)
             
             const csvResponse = await axios.get(fullUrl, { 
               responseType: 'text',
               timeout: 10000 
             })
             const csvText = csvResponse.data
+            console.log('📥 CSV Response length:', csvText.length, 'characters')
             
             // Parse CSV
             const parsed = Papa.parse(csvText, { header: true, skipEmptyLines: true })
             const generatedRows = (parsed.data as any[]) || []
             
             console.log(`✅ Loaded ${generatedRows.length} generated rows with ${generatedRows[0] ? Object.keys(generatedRows[0]).length : 0} columns`)
+            console.log('📊 First row sample:', generatedRows[0])
+            console.log('📊 Column names:', generatedRows[0] ? Object.keys(generatedRows[0]) : [])
             
-            // Pass to parent to display in DataTable and RightPanel
-            const dataPackage = {
+            // Create data package with actual CSV rows
+            dataPackage = {
               data: generatedRows,
               metadata: {
                 rows_generated: generatedRows.length,
@@ -455,33 +522,68 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
                 model_used: metadata.model_used
               }
             }
-            console.log('📦 Calling onDataGenerated with:', dataPackage)
+            console.log('📦 dataPackage created:', { 
+              hasData: !!dataPackage, 
+              rowCount: dataPackage.data.length,
+              columnCount: dataPackage.data[0] ? Object.keys(dataPackage.data[0]).length : 0
+            })
+            console.log('📦 Full dataPackage structure:', JSON.stringify({
+              dataLength: dataPackage.data.length,
+              metadataKeys: Object.keys(dataPackage.metadata)
+            }))
             onDataGenerated(dataPackage)
             
             // Also show a more prominent success message
-            toast.success(`✅ ${generatedRows.length} rows loaded! Check the right panel →`, {
+            toast.success(`✅ ${generatedRows.length} rows generated successfully!`, {
               duration: 5000
             })
+          } else {
+            console.error('❌ No file_path in metadata!')
           }
         } catch (fetchErr: any) {
-          console.error('Failed to fetch generated data:', fetchErr)
+          console.error('❌ Failed to fetch generated data:', fetchErr)
+          console.error('❌ Error details:', {
+            status: fetchErr.response?.status,
+            statusText: fetchErr.response?.statusText,
+            data: fetchErr.response?.data,
+            message: fetchErr.message
+          })
           toast.error('Data was generated but could not be loaded for preview')
         }
       }
 
+      console.log('🎯 About to set message with dataPackage:', { 
+        hasDataPackage: !!dataPackage, 
+        hasDataArray: dataPackage?.data?.length > 0,
+        dataLength: dataPackage?.data?.length,
+        messagePreview: assistantMessage.substring(0, 50) + '...'
+      })
+
       // Replace loading message with AI agent's response
-      // Attach metadata for potential "Generate dataset" button display
+      // Attach dataPackage (with actual CSV data) to the message for display
       setMessages(prev => prev.map(msg => 
         msg.id === loadingMsgId 
           ? {
               ...msg,
               content: assistantMessage,
-              data: hasGeneratedData ? metadata : undefined,
+              data: dataPackage || (hasGeneratedData ? metadata : undefined),
               // Store intent info for conditional button display
               intent: metadata.intent
             }
           : msg
       ))
+      
+      console.log('✅ Message updated. Checking messages state...')
+      setTimeout(() => {
+        // Check if message was properly set with data
+        const updatedMsg = messages.find(m => m.id === loadingMsgId)
+        console.log('🔍 Updated message check:', {
+          found: !!updatedMsg,
+          hasData: !!updatedMsg?.data,
+          hasDataData: !!updatedMsg?.data?.data,
+          dataLength: updatedMsg?.data?.data?.length
+        })
+      }, 100)
       
       toast.success('AI agent responded!')
       
@@ -720,13 +822,37 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
                             ) : (
                               <>
                                 <p className="whitespace-pre-wrap">{msg.content}</p>
-                                {msg.data && (
-                                  <div className="mt-4">
-                                    <DataTable data={msg.data.data?.slice(0, 5) || []} />
-                                    <Button onClick={() => downloadCSV(msg.data)} className="mt-4 rounded-full" size="sm">
-                                      <Download className="w-4 h-4 mr-2" />
-                                      Download CSV
-                                    </Button>
+                                {msg.type === 'assistant' && (() => {
+                                  console.log('🔍 Checking assistant message for data display:', {
+                                    msgId: msg.id,
+                                    hasData: !!msg.data,
+                                    dataKeys: msg.data ? Object.keys(msg.data) : [],
+                                    hasDataData: !!msg.data?.data,
+                                    dataDataLength: msg.data?.data?.length,
+                                    firstCheck: !!(msg.data && msg.data.data)
+                                  })
+                                  return null
+                                })()}
+                                {msg.data && msg.data.data && (
+                                  <div className="mt-4 space-y-4">
+                                    {console.log('✅ RENDERING DATA TABLE with rows:', msg.data.data.length)}
+                                    <div className="bg-slate-50 dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-700">
+                                      <div className="flex items-center justify-between mb-3">
+                                        <div>
+                                          <h4 className="text-sm font-semibold text-slate-700 dark:text-slate-300">Generated Data</h4>
+                                          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                                            {msg.data.data.length} rows × {msg.data.data[0] ? Object.keys(msg.data.data[0]).length : 0} columns
+                                          </p>
+                                        </div>
+                                        <Button onClick={() => downloadCSV(msg.data)} className="rounded-full" size="sm">
+                                          <Download className="w-4 h-4 mr-2" />
+                                          Download CSV
+                                        </Button>
+                                      </div>
+                                      <div className="max-h-96 overflow-auto">
+                                        <DataTable data={msg.data.data || []} />
+                                      </div>
+                                    </div>
                                   </div>
                                 )}
                                 {/* Show "Generate dataset" button when agent suggests generation is ready */}
@@ -836,7 +962,7 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
                 <div className="mt-3 flex items-center gap-3">
                   <div className="flex items-center gap-2 px-3 py-2 bg-slate-100 dark:bg-slate-700 rounded-lg">
                     <span className="text-sm">📎 {uploadedFile.name}</span>
-                    <Button onClick={() => setUploadedFile(null)} size="sm" variant="ghost" className="p-1 h-auto">
+                    <Button onClick={() => { setUploadedFile(null); setUploadedDatasetId(null); }} size="sm" variant="ghost" className="p-1 h-auto">
                       <X className="w-3 h-3" />
                     </Button>
                   </div>
