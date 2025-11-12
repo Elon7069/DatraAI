@@ -63,7 +63,7 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
           const welcome: Message = {
             id: 'welcome',
             type: 'assistant',
-            content: 'Hi! I\'m your AI synthetic data assistant. Upload a CSV file and I\'ll generate privacy-safe synthetic data for you. 🎲',
+            content: 'Hi! 👋 I\'m Datra AI, your synthetic data assistant.\n\nI can help you:\n• Generate privacy-safe synthetic data\n• Upload CSV files and create similar datasets\n• Create data from scratch based on your needs\n\nFeel free to start by saying "hi", asking "what can you do?", or uploading a file! 😊',
             timestamp: Date.now()
           }
           setMessages([welcome])
@@ -74,7 +74,7 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
         setMessages([{
           id: 'welcome',
           type: 'assistant',
-          content: 'Hi! I\'m your AI synthetic data assistant. Upload a CSV file and I\'ll generate privacy-safe synthetic data for you. 🎲',
+          content: 'Hi! 👋 I\'m Datra AI, your synthetic data assistant.\n\nI can help you:\n• Generate privacy-safe synthetic data\n• Upload CSV files and create similar datasets\n• Create data from scratch based on your needs\n\nFeel free to start by saying "hi", asking "what can you do?", or uploading a file! 😊',
           timestamp: Date.now()
         }])
       }
@@ -136,6 +136,17 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
       const cid = isSupabaseConfigured ? (chatId || await ensureChatId()) : null
       if (isSupabaseConfigured && cid) {
         await createMessage(cid, newMessage as any)
+        
+        // Update chat title if this is the first user message
+        if (message.type === 'user') {
+          const { upsertChatMeta } = await import('@/lib/database')
+          // Generate title from first user message
+          const title = message.content.substring(0, 50).trim() + (message.content.length > 50 ? '...' : '')
+          await upsertChatMeta(cid, { title })
+          
+          // Emit event to refresh sidebar
+          window.dispatchEvent(new CustomEvent('chatUpdated'))
+        }
       }
     } catch (_) {
       // Ignore persistence error for UX
@@ -146,7 +157,7 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
     setMessages([{
       id: '1',
       type: 'assistant',
-      content: 'Hi! I\'m your AI synthetic data assistant. Upload a CSV file and I\'ll generate privacy-safe synthetic data for you. 🎲',
+      content: 'Hi! 👋 I\'m Datra AI, your synthetic data assistant.\n\nI can help you:\n• Generate privacy-safe synthetic data\n• Upload CSV files and create similar datasets\n• Create data from scratch based on your needs\n\nFeel free to start by saying "hi", asking "what can you do?", or uploading a file! 😊',
       timestamp: Date.now()
     }])
     toast.success('Chat history cleared')
@@ -239,46 +250,303 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
     return null
   }
 
+  const isCasualConversation = (text: string): boolean => {
+    const lowerText = text.toLowerCase().trim()
+    
+    // Common greetings and casual phrases
+    const casualPatterns = [
+      /^(hi|hello|hey|greetings|good morning|good afternoon|good evening)$/,
+      /^how are you(\?)?$/,
+      /^what('s| is) up(\?)?$/,
+      /^how('s| is) it going(\?)?$/,
+      /^nice to meet you$/,
+      /^thanks?( you)?$/,
+      /^thank you$/,
+      /^ok(ay)?$/,
+      /^yes$/,
+      /^no$/,
+      /^sure$/,
+      /^great$/,
+      /^cool$/,
+      /^awesome$/,
+      /^perfect$/,
+      /^bye$/,
+      /^goodbye$/,
+      /^see you$/,
+      /^what can you do(\?)?$/,
+      /^who are you(\?)?$/,
+      /^help$/
+    ]
+    
+    // Check if message matches casual patterns
+    for (const pattern of casualPatterns) {
+      if (pattern.test(lowerText)) {
+        return true
+      }
+    }
+    
+    // Check if message is very short (likely casual) and doesn't contain data keywords
+    const dataKeywords = ['generate', 'create', 'make', 'produce', 'synthetic', 'data', 'rows', 'records', 'csv', 'dataset', 'table']
+    const hasDataKeyword = dataKeywords.some(keyword => lowerText.includes(keyword))
+    
+    if (lowerText.split(' ').length <= 5 && !hasDataKeyword && !extractRequestedRows(text)) {
+      return true
+    }
+    
+    return false
+  }
+
+  const getCasualResponse = (userMessage: string): string => {
+    const lowerText = userMessage.toLowerCase().trim()
+    
+    if (/^(hi|hello|hey|greetings)/.test(lowerText)) {
+      return "Hi! 👋 I'm your AI synthetic data assistant. I can help you generate privacy-safe synthetic data. You can:\n\n• Upload a CSV file and I'll create synthetic data based on it\n• Ask me to generate data from scratch (e.g., 'generate 500 customer records')\n• Ask questions about synthetic data generation\n\nHow can I help you today?"
+    }
+    
+    if (/how are you/.test(lowerText)) {
+      return "I'm doing great, thank you! 😊 I'm ready to help you generate synthetic data. Do you have a dataset you'd like to work with, or would you like me to create one from scratch?"
+    }
+    
+    if (/what.*up/.test(lowerText) || /how.*going/.test(lowerText)) {
+      return "All systems operational! 🚀 I'm here to help you create synthetic data. What would you like to generate today?"
+    }
+    
+    if (/^(thanks?|thank you)/.test(lowerText)) {
+      return "You're welcome! 😊 Feel free to ask if you need anything else!"
+    }
+    
+    if (/^(bye|goodbye|see you)/.test(lowerText)) {
+      return "Goodbye! 👋 Come back anytime you need synthetic data generation!"
+    }
+    
+    if (/what can you do/.test(lowerText) || /^help$/.test(lowerText)) {
+      return "I can help you with:\n\n🎲 **Generate Synthetic Data**\n• Upload a CSV file and I'll create similar synthetic data\n• Generate data from scratch based on your description\n• Support for healthcare, finance, retail, and custom domains\n\n📊 **Data Processing**\n• Analyze uploaded datasets\n• Maintain statistical properties of original data\n• Ensure privacy-safe synthetic data generation\n\n💡 **Examples:**\n• 'Generate 1000 customer records with name, email, and age'\n• Upload a file and say 'generate 500 rows like this'\n• 'Create healthcare patient data with demographics'\n\nWhat would you like to do?"
+    }
+    
+    if (/who are you/.test(lowerText)) {
+      return "I'm Datra AI 🤖 - an intelligent synthetic data assistant powered by advanced AI models. I help create privacy-safe synthetic data that maintains the statistical properties of real data while protecting sensitive information. I'm here to make data generation easy and conversational!"
+    }
+    
+    // Default casual response
+    return "I'm here to help you generate synthetic data! You can upload a CSV file or ask me to create data from scratch. For example, try saying 'generate 500 customer records' or upload a file and tell me how many rows you need. What would you like to do? 😊"
+  }
+
+  const hasDataGenerationIntent = (text: string): boolean => {
+    const lowerText = text.toLowerCase()
+    const generationKeywords = ['generate', 'create', 'make', 'produce', 'build', 'synthetic', 'data', 'dataset', 'table', 'records', 'rows']
+    return generationKeywords.some(keyword => lowerText.includes(keyword))
+  }
+
+  const extractDataType = (text: string): string | null => {
+    const lowerText = text.toLowerCase()
+    
+    // Common data types/domains
+    const dataTypes: { [key: string]: string[] } = {
+      'customer': ['customer', 'client', 'user'],
+      'employee': ['employee', 'staff', 'worker', 'personnel'],
+      'healthcare': ['patient', 'medical', 'healthcare', 'health', 'hospital'],
+      'financial': ['transaction', 'financial', 'payment', 'invoice', 'banking'],
+      'ecommerce': ['product', 'order', 'purchase', 'sale', 'shopping'],
+      'education': ['student', 'course', 'enrollment', 'grade', 'academic'],
+      'iot': ['sensor', 'device', 'iot', 'telemetry', 'measurement']
+    }
+    
+    for (const [type, keywords] of Object.entries(dataTypes)) {
+      if (keywords.some(keyword => lowerText.includes(keyword))) {
+        return type
+      }
+    }
+    
+    return null
+  }
+
+  const askForMissingInfo = (userMessage: string, hasFile: boolean): { needsInfo: boolean; question: string } => {
+    const lowerText = userMessage.toLowerCase()
+    const hasGenerationIntent = hasDataGenerationIntent(userMessage)
+    
+    if (!hasGenerationIntent) {
+      return { needsInfo: false, question: '' }
+    }
+
+    const requestedRows = extractRequestedRows(userMessage)
+    const dataType = extractDataType(userMessage)
+
+    // If user has uploaded a file
+    if (hasFile) {
+      if (!requestedRows) {
+        return {
+          needsInfo: true,
+          question: "Great! I see you've uploaded a file. How many synthetic rows would you like me to generate? 📊\n\nFor example, you can say:\n• 'Generate 500 rows'\n• '1000 rows please'\n• 'Create 2000 records'"
+        }
+      }
+      // Has file and rows - good to go!
+      return { needsInfo: false, question: '' }
+    }
+
+    // No file - generating from scratch
+    if (!requestedRows && !dataType) {
+      return {
+        needsInfo: true,
+        question: "I'd be happy to help you generate synthetic data! To create the best dataset for you, I need a few details:\n\n1️⃣ **What type of data?** (e.g., customer records, employee data, transactions)\n2️⃣ **How many rows?** (e.g., 500, 1000, 5000)\n\nFor example, you could say: 'Generate 1000 customer records' or 'Create 500 employee records with name, email, and department'"
+      }
+    }
+
+    if (!requestedRows) {
+      return {
+        needsInfo: true,
+        question: `Got it! You want ${dataType || 'synthetic'} data. How many rows should I generate? 🔢\n\nFor example: '500 rows', '1000 records', or '2000 entries'`
+      }
+    }
+
+    if (!dataType) {
+      return {
+        needsInfo: true,
+        question: `Perfect! I'll generate ${requestedRows} rows. What type of data would you like? 🎯\n\nSome examples:\n• Customer records (name, email, age, etc.)\n• Employee data (name, department, salary, etc.)\n• Transaction records (date, amount, customer, etc.)\n• Product catalog (name, price, category, etc.)\n\nOr just describe what columns you need!`
+      }
+    }
+
+    // Has both rows and data type - good to go!
+    return { needsInfo: false, question: '' }
+  }
+
   const handleTextSubmit = async () => {
     if (!inputText.trim() && !uploadedFile) return
 
+    const userMessage = inputText.trim()
     let requestedRows: number | null = null
 
-    if (inputText.trim()) {
-      requestedRows = extractRequestedRows(inputText) || null
+    if (userMessage) {
+      // Add user message first
       addMessage({
         id: `${Date.now()}-${Math.random()}`,
         type: 'user',
-        content: inputText
+        content: userMessage
       })
       setInputText('')
+
+      // Check if it's a casual conversation
+      if (isCasualConversation(userMessage)) {
+        // Respond to casual conversation
+        await addMessage({
+          id: `${Date.now()}-${Math.random()}`,
+          type: 'assistant',
+          content: getCasualResponse(userMessage)
+        })
+        return
+      }
+
+      // Check if user wants to generate data but missing information
+      const missingInfo = askForMissingInfo(userMessage, uploadedFile !== null)
+      if (missingInfo.needsInfo) {
+        await addMessage({
+          id: `${Date.now()}-${Math.random()}`,
+          type: 'assistant',
+          content: missingInfo.question
+        })
+        return
+      }
+
+      // Extract requested rows for data generation
+      requestedRows = extractRequestedRows(userMessage) || null
+    }
+
+    // If user just uploaded a file without a message
+    if (uploadedFile && !userMessage) {
+      // File was just uploaded, wait for user to specify what to do
+      return
     }
 
     if (uploadedFile) {
       if (!requestedRows) {
-        await addMessage({ id: `${Date.now()}-${Math.random()}`, type: 'assistant', content: 'Please specify how many rows to generate (e.g., "generate 200 rows").' })
+        await addMessage({ 
+          id: `${Date.now()}-${Math.random()}`, 
+          type: 'assistant', 
+          content: "I see you've uploaded a file! How many synthetic rows would you like me to generate?\n\nFor example, say: 'generate 500 rows' or '1000 records please'" 
+        })
         return
       }
-      await handleGenerate(requestedRows, inputText.trim() ? inputText : (messages.filter(m=>m.type==='user').slice(-1)[0]?.content || ''))
+      // Has file and rows - proceed with generation
+      await handleGenerate(requestedRows, userMessage || (messages.filter(m=>m.type==='user').slice(-1)[0]?.content || ''))
     } else if (requestedRows) {
-      // Support prompt-only generation without file: create simple synthetic data
+      // Check if we have enough information to generate from scratch
+      const dataType = extractDataType(userMessage)
+      
+      if (!dataType && requestedRows) {
+        // Has rows but no clear data type - ask for clarification
+        await addMessage({
+          id: `${Date.now()}-${Math.random()}`,
+          type: 'assistant',
+          content: `Great! I'll generate ${requestedRows} rows. What type of data would you like? 🎯\n\nFor example:\n• Customer records (name, email, age, phone)\n• Employee data (name, department, salary, hire_date)\n• Sales transactions (date, product, amount, customer)\n• Healthcare patients (patient_id, age, diagnosis, treatment)\n\nOr describe the columns you need!`
+        })
+        return
+      }
+
+      // Has both rows and data type - proceed with generation from scratch
       setIsGenerating(true)
       const loadingMsgId = `${Date.now()}-${Math.random()}`
-      addMessage({ id: loadingMsgId, type: 'assistant', content: `Generating ${requestedRows} rows from your prompt...` })
+      addMessage({ id: loadingMsgId, type: 'assistant', content: `Generating ${requestedRows} ${dataType || 'synthetic'} records...` })
       try {
-        const cols = ['id', 'name', 'value']
-        const data = Array.from({ length: requestedRows }).map((_, i) => ({
-          id: i + 1,
-          name: `item_${i + 1}`,
-          value: Math.floor(Math.random() * 1000)
-        }))
+        // Create more realistic column structure based on data type
+        let cols = ['id', 'name', 'value']
+        if (dataType === 'customer') {
+          cols = ['customer_id', 'name', 'email', 'age', 'phone', 'city']
+        } else if (dataType === 'employee') {
+          cols = ['employee_id', 'name', 'email', 'department', 'salary', 'hire_date']
+        } else if (dataType === 'financial') {
+          cols = ['transaction_id', 'date', 'amount', 'customer', 'type', 'status']
+        } else if (dataType === 'healthcare') {
+          cols = ['patient_id', 'name', 'age', 'gender', 'diagnosis', 'admission_date']
+        } else if (dataType === 'ecommerce') {
+          cols = ['order_id', 'customer', 'product', 'quantity', 'price', 'date']
+        }
+
+        const data = Array.from({ length: requestedRows }).map((_, i) => {
+          const row: any = { id: i + 1 }
+          if (dataType === 'customer') {
+            row.customer_id = `CUST-${String(i + 1).padStart(5, '0')}`
+            row.name = `Customer ${i + 1}`
+            row.email = `customer${i + 1}@example.com`
+            row.age = Math.floor(Math.random() * 50) + 20
+            row.phone = `+1-${Math.floor(Math.random() * 900) + 100}-${Math.floor(Math.random() * 900) + 100}-${Math.floor(Math.random() * 9000) + 1000}`
+            row.city = ['New York', 'Los Angeles', 'Chicago', 'Houston', 'Phoenix'][Math.floor(Math.random() * 5)]
+          } else if (dataType === 'employee') {
+            row.employee_id = `EMP-${String(i + 1).padStart(5, '0')}`
+            row.name = `Employee ${i + 1}`
+            row.email = `emp${i + 1}@company.com`
+            row.department = ['Engineering', 'Sales', 'Marketing', 'HR', 'Finance'][Math.floor(Math.random() * 5)]
+            row.salary = Math.floor(Math.random() * 100000) + 50000
+            row.hire_date = new Date(2020 + Math.floor(Math.random() * 5), Math.floor(Math.random() * 12), Math.floor(Math.random() * 28) + 1).toISOString().split('T')[0]
+          } else {
+            row.name = `item_${i + 1}`
+            row.value = Math.floor(Math.random() * 1000)
+          }
+          return row
+        })
         onDataGenerated({ data })
-        setMessages(prev => prev.map(msg => msg.id === loadingMsgId ? { ...msg, content: `✅ Generated ${requestedRows} rows from your prompt.`, data: { data } } : msg))
+        setMessages(prev => prev.map(msg => msg.id === loadingMsgId ? { 
+          ...msg, 
+          content: `✅ Successfully generated ${requestedRows} ${dataType || 'synthetic'} records!\n\nYou can preview the data below and download it as CSV. 📊`, 
+          data: { data } 
+        } : msg))
       } catch (e: any) {
         setMessages(prev => prev.map(msg => msg.id === loadingMsgId ? { ...msg, content: '❌ Failed to generate data from prompt.' } : msg))
       } finally {
         setIsGenerating(false)
       }
+    } else if (userMessage && hasDataGenerationIntent(userMessage)) {
+      // User wants to generate data but we don't have enough info
+      await addMessage({
+        id: `${Date.now()}-${Math.random()}`,
+        type: 'assistant',
+        content: "I'd love to help you generate data! To get started, I need:\n\n1️⃣ **Number of rows** (e.g., 500, 1000, 5000)\n2️⃣ **Type of data** (e.g., customer records, transactions, employee data)\n\nFor example, try: 'Generate 1000 customer records' or 'Create 500 sales transactions'\n\nOr you can upload a CSV file and I'll create similar synthetic data! 📁"
+      })
+    } else if (userMessage) {
+      // If there's a message but no clear data generation intent, provide helpful guidance
+      await addMessage({
+        id: `${Date.now()}-${Math.random()}`,
+        type: 'assistant',
+        content: "I can help you generate synthetic data! Here are some things you can try:\n\n• Upload a CSV file and tell me how many rows to generate\n• Say something like 'generate 1000 customer records with name, email, age'\n• Ask me 'what can you do?' to learn more\n\nWhat would you like to do? 🎲"
+      })
     }
   }
 
@@ -294,10 +562,10 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
     })
 
     const startTime = Date.now()
+    const apiBase = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000').replace(/\/$/, '')
 
     try {
       // Check if backend is reachable
-      const apiBase = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000').replace(/\/$/, '')
       console.log('Attempting to connect to backend:', apiBase)
 
       // Quick health probe for chat; if unavailable, jump to fallback

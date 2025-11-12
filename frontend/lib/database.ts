@@ -44,19 +44,37 @@ export async function getOrCreateActiveChat(): Promise<ChatMeta> {
   const userId = auth.user?.id
   if (!userId) throw new Error('Not authenticated')
 
+  // Check for existing active chat (most recent one)
   const { data: existing, error: listError } = await supabase
     .from('sessions')
     .select('*')
     .eq('user_id', userId)
-    .order('created_at', { ascending: false })
+    .order('updated_at', { ascending: false })
     .limit(1)
 
   if (listError) throw listError
-  if (existing && existing.length > 0) return existing[0] as unknown as ChatMeta
+  
+  // If a recent chat exists (within last 24 hours), use it
+  if (existing && existing.length > 0) {
+    const lastChat = existing[0]
+    const lastUpdate = new Date(lastChat.updated_at || lastChat.created_at).getTime()
+    const now = Date.now()
+    const hoursSinceUpdate = (now - lastUpdate) / (1000 * 60 * 60)
+    
+    // Reuse chat if updated within last 24 hours, otherwise create new
+    if (hoursSinceUpdate < 24) {
+      return lastChat as unknown as ChatMeta
+    }
+  }
 
+  // Create new chat session
   const { data: created, error: createError } = await supabase
     .from('sessions')
-    .insert([{ user_id: userId, title: 'New Chat' }])
+    .insert([{ 
+      user_id: userId, 
+      title: 'New Chat',
+      updated_at: new Date().toISOString()
+    }])
     .select()
     .single()
 
@@ -70,14 +88,37 @@ export async function listChats(): Promise<ChatMeta[]> {
   const userId = auth.user?.id
   if (!userId) throw new Error('Not authenticated')
 
+  // Fetch sessions with the latest message timestamp for better sorting
   const { data, error } = await supabase
     .from('sessions')
-    .select('*')
+    .select(`
+      *,
+      chat_messages (
+        created_at
+      )
+    `)
     .eq('user_id', userId)
-    .order('created_at', { ascending: false })
+    .order('updated_at', { ascending: false })
 
   if (error) throw error
-  return (data || []) as unknown as ChatMeta[]
+  
+  // Process and sort by most recent activity
+  const sessions = (data || []).map((session: any) => {
+    const messages = session.chat_messages || []
+    const lastMessageTime = messages.length > 0 
+      ? Math.max(...messages.map((m: any) => new Date(m.created_at).getTime()))
+      : new Date(session.created_at).getTime()
+    
+    return {
+      ...session,
+      last_timestamp: lastMessageTime
+    }
+  })
+  
+  // Sort by most recent activity
+  sessions.sort((a, b) => b.last_timestamp - a.last_timestamp)
+  
+  return sessions as unknown as ChatMeta[]
 }
 
 export async function listMessages(chatId: string): Promise<ChatMessage[]> {
@@ -177,7 +218,10 @@ export async function upsertChatMeta(chatId: string, meta: Partial<Pick<ChatMeta
   if (!supabase) throw new Error('Supabase is not configured')
   const { error } = await supabase
     .from('sessions')
-    .update({ title: meta.title })
+    .update({ 
+      title: meta.title,
+      updated_at: new Date().toISOString()
+    })
     .eq('id', chatId)
   if (error) throw error
 }

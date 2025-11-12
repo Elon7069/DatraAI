@@ -22,20 +22,33 @@ interface SidebarProps {
 export default function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
   const [recentChats, setRecentChats] = useState<any[]>([])
 
-  useEffect(() => {
-    (async () => {
-      try {
-        const { isSupabaseConfigured } = await import('@/lib/supabase')
-        if (!isSupabaseConfigured) {
-          setRecentChats([])
-          return
-        }
-        const chats = await listChats()
-        setRecentChats(chats)
-      } catch (_) {
+  const loadChats = async () => {
+    try {
+      const { isSupabaseConfigured } = await import('@/lib/supabase')
+      if (!isSupabaseConfigured) {
         setRecentChats([])
+        return
       }
-    })()
+      const chats = await listChats()
+      setRecentChats(chats)
+    } catch (_) {
+      setRecentChats([])
+    }
+  }
+
+  useEffect(() => {
+    loadChats()
+    
+    // Listen for chat updates from ChatWindow
+    const handleChatUpdate = () => {
+      loadChats()
+    }
+    
+    window.addEventListener('chatUpdated', handleChatUpdate)
+    
+    return () => {
+      window.removeEventListener('chatUpdated', handleChatUpdate)
+    }
   }, [])
 
   return (
@@ -93,14 +106,24 @@ export default function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
           <div className="space-y-1">
             {recentChats.slice(0, 12).map((chat) => (
               <Link key={chat.id} href={`/dashboard?chat=${chat.id}`}>
-                <Button variant="ghost" className={`w-full justify-start ${isOpen ? 'px-4' : 'px-2'}`}>
-                  <Database className="w-4 h-4" />
-                  {isOpen && <span className="ml-3 truncate">{chat.title || 'Chat'}</span>}
+                <Button 
+                  variant="ghost" 
+                  className={`w-full justify-start ${isOpen ? 'px-4' : 'px-2'} hover:bg-slate-100 dark:hover:bg-slate-800`}
+                  title={chat.title || 'Chat'}
+                >
+                  <Database className="w-4 h-4 flex-shrink-0" />
+                  {isOpen && (
+                    <span className="ml-3 truncate text-left">
+                      {chat.title || 'Untitled Chat'}
+                    </span>
+                  )}
                 </Button>
               </Link>
             ))}
-            {recentChats.length === 0 && (
-              <div className={`text-slate-500 ${isOpen ? 'px-4' : 'px-2'} text-sm`}>No chats yet</div>
+            {recentChats.length === 0 && isOpen && (
+              <div className="px-4 py-2 text-slate-500 text-sm">
+                No recent chats
+              </div>
             )}
           </div>
         </div>
