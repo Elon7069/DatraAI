@@ -38,6 +38,72 @@ import re
 
 logger = logging.getLogger(__name__)
 
+def answer_general_question(user_message: str, session_context: dict, intent: dict) -> str:
+    """
+    Answer general questions about data using OpenAI directly
+    
+    Args:
+        user_message: User's question
+        session_context: Session context with data info
+        intent: Classified intent
+        
+    Returns:
+        AI-generated answer
+    """
+    from app.core.llm_setup import get_llm
+    
+    # Build context about available data
+    context_info = []
+    if session_context.get("last_dataset"):
+        context_info.append(f"- Last dataset uploaded: {session_context['last_dataset']}")
+    if session_context.get("domain"):
+        context_info.append(f"- Working domain: {session_context['domain']}")
+    if session_context.get("last_schema"):
+        schema = session_context["last_schema"]
+        if schema.get("columns"):
+            context_info.append(f"- Schema columns: {', '.join(schema['columns'])}")
+    
+    context_str = "\n".join(context_info) if context_info else "No data uploaded yet"
+    
+    # Create a prompt for answering questions
+    prompt = f"""You are DatraAI, an expert assistant for synthetic data generation.
+
+User's Question: {user_message}
+
+Context about current session:
+{context_str}
+
+Your capabilities:
+- Generate synthetic data using SDV models (CTGAN, GaussianCopula, CopulaGAN)
+- Analyze uploaded datasets and recommend models
+- Create visualizations and quality comparisons
+- Answer questions about synthetic data, privacy, and data generation
+
+Provide a helpful, concise answer to the user's question. If they ask about what you can do, explain your capabilities.
+If they ask about data generation, guide them on how to proceed. Be friendly and conversational.
+
+Answer:"""
+
+    try:
+        llm = get_llm(temperature=0.7)
+        response = llm.invoke(prompt)
+        
+        # Extract text from response (handle different LangChain response types)
+        if hasattr(response, 'content'):
+            return response.content
+        elif isinstance(response, str):
+            return response
+        else:
+            return str(response)
+    except Exception as e:
+        logger.error(f"OpenAI question answering failed: {e}")
+        # Fallback response
+        return "I'm here to help you generate synthetic data! You can:\n\n" \
+               "• Upload a CSV file and I'll create similar synthetic data\n" \
+               "• Describe the data you need (e.g., '1000 customer records')\n" \
+               "• Ask me to analyze or visualize your data\n\n" \
+               "What would you like to do?"
+
 # System prompt for the agent
 AGENT_SYSTEM_PROMPT = """You are DatraAI — an expert Synthetic Data Scientist who understands natural language prompts and generates domain-specific synthetic data.
 
@@ -83,7 +149,7 @@ Conversational Examples:
 
 Always be conversational, helpful, and provide clear explanations of your choices."""
 
-def create_synthetic_agent(session_id: str) -> AgentExecutor:
+def create_synthetic_agent(session_id: str):
     """
     Create LangChain agent for synthetic data generation
     
@@ -201,6 +267,16 @@ def process_user_message(session_id: str, user_message: str) -> dict:
             }
         
         # Handle different intents
+        if intent["action"] == "question" or intent["action"] == "help":
+            # Handle general questions using OpenAI directly for faster responses
+            response_text = answer_general_question(user_message, session_context, intent)
+            session_manager.save_message_to_db(session_id, "assistant", response_text, {"intent": intent})
+            return {
+                "response": response_text,
+                "metadata": {"intent": intent, "answered_by": "openai_direct"},
+                "session_id": session_id
+            }
+        
         if intent["action"] == "generate":
             # Check if we need to infer schema
             context = session_manager.get_context(session_id)
