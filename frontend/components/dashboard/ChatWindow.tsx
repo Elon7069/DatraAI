@@ -481,55 +481,51 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
         return
       }
 
-      // Has both rows and data type - proceed with generation from scratch
+      // Has both rows and data type - send to backend agent for real generation
       setIsGenerating(true)
       const loadingMsgId = `${Date.now()}-${Math.random()}`
-      addMessage({ id: loadingMsgId, type: 'assistant', content: `Generating ${requestedRows} ${dataType || 'synthetic'} records...` })
+      addMessage({ id: loadingMsgId, type: 'assistant', content: `🔄 Generating ${requestedRows} ${dataType || 'synthetic'} records using AI models...` })
       try {
-        // Create more realistic column structure based on data type
-        let cols = ['id', 'name', 'value']
-        if (dataType === 'customer') {
-          cols = ['customer_id', 'name', 'email', 'age', 'phone', 'city']
-        } else if (dataType === 'employee') {
-          cols = ['employee_id', 'name', 'email', 'department', 'salary', 'hire_date']
-        } else if (dataType === 'financial') {
-          cols = ['transaction_id', 'date', 'amount', 'customer', 'type', 'status']
-        } else if (dataType === 'healthcare') {
-          cols = ['patient_id', 'name', 'age', 'gender', 'diagnosis', 'admission_date']
-        } else if (dataType === 'ecommerce') {
-          cols = ['order_id', 'customer', 'product', 'quantity', 'price', 'date']
+        const cid = chatId || await ensureChatId() || 'default'
+        
+        // Call the backend agent to generate real synthetic data
+        const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'}/chat/`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            message: userMessage,
+            session_id: cid
+          })
+        })
+
+        if (!response.ok) {
+          throw new Error(`Backend error: ${response.statusText}`)
         }
 
-        const data = Array.from({ length: requestedRows }).map((_, i) => {
-          const row: any = { id: i + 1 }
-          if (dataType === 'customer') {
-            row.customer_id = `CUST-${String(i + 1).padStart(5, '0')}`
-            row.name = `Customer ${i + 1}`
-            row.email = `customer${i + 1}@example.com`
-            row.age = Math.floor(Math.random() * 50) + 20
-            row.phone = `+1-${Math.floor(Math.random() * 900) + 100}-${Math.floor(Math.random() * 900) + 100}-${Math.floor(Math.random() * 9000) + 1000}`
-            row.city = ['New York', 'Los Angeles', 'Chicago', 'Houston', 'Phoenix'][Math.floor(Math.random() * 5)]
-          } else if (dataType === 'employee') {
-            row.employee_id = `EMP-${String(i + 1).padStart(5, '0')}`
-            row.name = `Employee ${i + 1}`
-            row.email = `emp${i + 1}@company.com`
-            row.department = ['Engineering', 'Sales', 'Marketing', 'HR', 'Finance'][Math.floor(Math.random() * 5)]
-            row.salary = Math.floor(Math.random() * 100000) + 50000
-            row.hire_date = new Date(2020 + Math.floor(Math.random() * 5), Math.floor(Math.random() * 12), Math.floor(Math.random() * 28) + 1).toISOString().split('T')[0]
-          } else {
-            row.name = `item_${i + 1}`
-            row.value = Math.floor(Math.random() * 1000)
+        const result = await response.json()
+        
+        // Check if data was generated and update accordingly
+        if (result.metadata?.file_path || result.metadata?.data) {
+          toast.success('✅ Synthetic data generated successfully!')
+          if (result.metadata?.data) {
+            onDataGenerated(result.metadata.data)
           }
-          return row
-        })
-        onDataGenerated({ data })
+        }
+        
+        // Update message with backend response
         setMessages(prev => prev.map(msg => msg.id === loadingMsgId ? { 
           ...msg, 
-          content: `✅ Successfully generated ${requestedRows} ${dataType || 'synthetic'} records!\n\nYou can preview the data below and download it as CSV. 📊`, 
-          data: { data } 
+          content: result.response,
+          data: result.metadata
         } : msg))
       } catch (e: any) {
-        setMessages(prev => prev.map(msg => msg.id === loadingMsgId ? { ...msg, content: '❌ Failed to generate data from prompt.' } : msg))
+        console.error('Generation error:', e)
+        const errorMsg = e.message || 'Unknown error'
+        setMessages(prev => prev.map(msg => msg.id === loadingMsgId ? { 
+          ...msg, 
+          content: `❌ Failed to generate data: ${errorMsg}\n\nPlease check that the backend is running and try again.` 
+        } : msg))
+        toast.error('Failed to generate data')
       } finally {
         setIsGenerating(false)
       }
