@@ -181,6 +181,12 @@ export async function createMessage(chatId: string, msg: Omit<ChatMessage, 'id' 
 
   if (error) throw error
 
+  // Update session's updated_at timestamp to reflect latest activity
+  await supabase
+    .from('sessions')
+    .update({ updated_at: new Date().toISOString() })
+    .eq('id', chatId)
+
   return {
     id: data.id,
     chat_id: data.session_id,

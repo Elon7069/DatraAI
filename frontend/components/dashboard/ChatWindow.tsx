@@ -143,10 +143,10 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
           // Generate title from first user message
           const title = message.content.substring(0, 50).trim() + (message.content.length > 50 ? '...' : '')
           await upsertChatMeta(cid, { title })
-          
-          // Emit event to refresh sidebar
-          window.dispatchEvent(new CustomEvent('chatUpdated'))
         }
+        
+        // Emit event to refresh sidebar after any message
+        window.dispatchEvent(new CustomEvent('chatUpdated'))
       }
     } catch (_) {
       // Ignore persistence error for UX
@@ -417,7 +417,7 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
 
     if (userMessage) {
       // Add user message first
-      addMessage({
+      await addMessage({
         id: `${Date.now()}-${Math.random()}`,
         type: 'user',
         content: userMessage
