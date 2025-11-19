@@ -12,7 +12,25 @@ interface FileUploadProps {
 export default function FileUpload({ onFileSelect }: FileUploadProps) {
   const onDrop = useCallback((acceptedFiles: File[]) => {
     if (acceptedFiles.length > 0) {
-      onFileSelect(acceptedFiles[0])
+      const file = acceptedFiles[0]
+      
+      // Runtime type check: MUST be a File instance
+      if (!(file instanceof File)) {
+        console.error('FileUpload Error: Expected File instance, got:', typeof file, file)
+        throw new Error('Upload Error: Expected File instance. Do not convert to ArrayBuffer, Blob, or BytesIO.')
+      }
+
+      // Debug logging to confirm correct type
+      console.debug('File object:', {
+        type: file.constructor.name,
+        name: file.name,
+        size: file.size,
+        lastModified: file.lastModified,
+        isFile: file instanceof File
+      })
+
+      // Pass the File object AS-IS - no conversion
+      onFileSelect(file)
     }
   }, [onFileSelect])
 
@@ -23,7 +41,6 @@ export default function FileUpload({ onFileSelect }: FileUploadProps) {
       'text/tab-separated-values': ['.tsv'],
       'text/plain': ['.txt'],
       'application/json': ['.json'],
-      'application/pdf': ['.pdf'],
       'application/vnd.ms-excel': ['.xls'],
       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx']
     },
@@ -54,7 +71,7 @@ export default function FileUpload({ onFileSelect }: FileUploadProps) {
             )}
           </div>
           <p className="text-lg font-medium mb-2">
-            {isDragActive ? 'Drop your file here' : 'Upload file (CSV, Excel, JSON, PDF, TXT)'}
+            {isDragActive ? 'Drop your file here' : 'Upload file (CSV, Excel, JSON, TXT)'}
           </p>
           <p className="text-sm text-slate-600 dark:text-slate-400">
             Drag and drop or click to browse

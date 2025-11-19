@@ -6,13 +6,17 @@ import { Send, Sparkles, Download, Square, Edit3, Trash2, Paperclip, X, Plus } f
 import { Button } from '@/components/ui/button'
 import FileUpload from '@/components/FileUpload'
 import DataTable from '@/components/DataTable'
-import axios from 'axios'
+import ValidationPanel, { ValidationReport } from '@/components/ValidationPanel'
+import BiasPanel, { BiasReport } from '@/components/BiasPanel'
 import Papa from 'papaparse'
 import { toast } from 'sonner'
 import { createProject, recordUsage, getOrCreateActiveChat, listMessages, createMessage, updateMessage } from '@/lib/database'
 import { uploadPublicFile } from '@/lib/storage'
 import { useAuth } from '@/components/AuthProvider'
 import { useSearchParams } from 'next/navigation'
+import { apiService, ApiError } from '@/lib/api'
+import { useJobPolling } from '@/hooks/useJobPolling'
+import { supabase } from '@/lib/supabase'
 
 interface Message {
   id: string
@@ -21,6 +25,8 @@ interface Message {
   data?: any
   timestamp: number
   isEditing?: boolean
+  job_id?: string
+  dataset_id?: string
 }
 
 interface ChatWindowProps {
@@ -37,7 +43,12 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null)
   const [editContent, setEditContent] = useState('')
   const [showFileUpload, setShowFileUpload] = useState(false)
+  const [activeDatasetId, setActiveDatasetId] = useState<string | null>(null)
+  const [activeJobId, setActiveJobId] = useState<string | null>(null)
   const messagesEndRef = useRef<HTMLDivElement>(null)
+  
+  // Use job polling hook
+  const { poll: pollJob, stopPolling, jobStatus, jobData } = useJobPolling()
   const fileInputRef = useRef<HTMLInputElement>(null)
   const heroFileInputRef = useRef<HTMLInputElement>(null)
   const textAreaRef = useRef<HTMLTextAreaElement>(null)
@@ -86,19 +97,59 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
     (async () => {
       try {
         const chatParam = searchParams?.get('chat') || null
-        if (!chatParam) return
-        setChatId(chatParam)
-        const { isSupabaseConfigured } = await import('@/lib/supabase')
-        const dbMessages = isSupabaseConfigured ? await listMessages(chatParam) : []
-        if (dbMessages.length > 0) {
-          setMessages(dbMessages as unknown as Message[])
-        } else {
-          setMessages([{
-            id: 'welcome',
-            type: 'assistant',
-            content: 'Hi! I\'m your AI synthetic data assistant. Upload a CSV file and I\'ll generate privacy-safe synthetic data for you. 🎲',
-            timestamp: Date.now()
-          }])
+        const jobParam = searchParams?.get('job') || null
+        
+        if (chatParam) {
+          setChatId(chatParam)
+          const { isSupabaseConfigured } = await import('@/lib/supabase')
+          const dbMessages = isSupabaseConfigured ? await listMessages(chatParam) : []
+          if (dbMessages.length > 0) {
+            setMessages(dbMessages as unknown as Message[])
+          } else {
+            setMessages([{
+              id: 'welcome',
+              type: 'assistant',
+              content: 'Hi! I\'m your AI synthetic data assistant. Upload a CSV file and I\'ll generate privacy-safe synthetic data for you. 🎲',
+              timestamp: Date.now()
+            }])
+          }
+        }
+        
+        // If job_id is in URL, load job details and show in chat
+        if (jobParam) {
+          try {
+            const jobStatus = await apiService.getJobStatus(jobParam)
+            const completionMessage = formatJobCompletionMessage(jobStatus)
+            
+            // Add or update message with job details
+            setMessages(prev => {
+              const existingIndex = prev.findIndex(msg => msg.job_id === jobParam)
+              const jobMessage: Message = {
+                id: existingIndex >= 0 ? prev[existingIndex].id : `${Date.now()}-${Math.random()}`,
+                type: 'assistant',
+                content: completionMessage,
+                timestamp: Date.now(),
+                job_id: jobParam,
+                data: {
+                  job_status: jobStatus,
+                  download_url: jobStatus.download_url || jobStatus.tables?.[0]?.download_url,
+                  validation: jobStatus.validation,
+                  bias_report: jobStatus.bias_report
+                }
+              }
+              
+              if (existingIndex >= 0) {
+                const updated = [...prev]
+                updated[existingIndex] = jobMessage
+                return updated
+              } else {
+                return [...prev, jobMessage]
+              }
+            })
+          } catch (err) {
+            console.error('Failed to load job:', err)
+            toast.error('Failed to load job details')
+          }
         }
       } catch (_) {}
     })()
@@ -194,12 +245,29 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
   const stopGeneration = () => {
     if (abortControllerRef.current) {
       abortControllerRef.current.abort()
-      setIsGenerating(false)
-      toast.info('Generation stopped')
     }
+    stopPolling()
+    setIsGenerating(false)
+    toast.info('Generation stopped')
   }
 
   const handleFileUpload = async (file: File) => {
+    // Runtime type check: MUST be a File instance
+    if (!(file instanceof File)) {
+      console.error('handleFileUpload Error: Expected File instance, got:', typeof file, file)
+      toast.error('Upload Error: Invalid file type. Please select a file from your device.')
+      return
+    }
+
+    // Debug logging to confirm correct type
+    console.debug('File object:', {
+      type: file.constructor.name,
+      name: file.name,
+      size: file.size,
+      lastModified: file.lastModified,
+      isFile: file instanceof File
+    })
+
     setUploadedFile(file)
     setShowFileUpload(false)
     
@@ -210,36 +278,86 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
       content: `📎 Uploaded: ${file.name}`
     })
 
-    // Preview for CSV/TSV/TXT only; skip for PDF/others
-    let rows: string[] = []
-    const lowerName = (file.name || '').toLowerCase()
-    const isTextTable = lowerName.endsWith('.csv') || lowerName.endsWith('.tsv') || lowerName.endsWith('.txt')
-    if (isTextTable) {
-      const text = await file.text()
-      const preview = Papa.parse<string[]>(text, { delimiter: ',', newline: '\n', preview: 6, skipEmptyLines: true }).data as unknown as string[][]
-      rows = (preview || []).map((r: string[] | string) => Array.isArray(r) ? r.join(',') : String(r))
-    }
-    
-    // Upload file to Supabase storage if configured
-    let publicUrl: string | null = null
     try {
-      const { isSupabaseConfigured } = await import('@/lib/supabase')
-      const cid = await ensureChatId()
-      if (isSupabaseConfigured && cid) {
-        const bucket = process.env.NEXT_PUBLIC_SUPABASE_UPLOADS_BUCKET || 'uploads'
-        const path = `chat-uploads/${user?.id || 'anon'}/${cid}/${Date.now()}-${file.name}`
-        publicUrl = await uploadPublicFile(bucket, path, file, file.type || 'text/csv')
+      setIsGenerating(true)
+      
+      // Step 1: Get Supabase session token
+      const { data: { session }, error: sessionError } = await supabase.auth.getSession()
+      if (sessionError || !session?.user) {
+        throw new Error('Please sign in to upload files')
       }
-    } catch (_) {
-      // ignore upload error
-    }
+      
+      const user = session.user
+      
+      // Step 2: Generate storage path: ${user.id}/${crypto.randomUUID()}/${file.name}
+      const filePath = `${user.id}/${crypto.randomUUID()}/${file.name}`
+      
+      // Step 3: Upload directly to Supabase Storage bucket "datasets"
+      const { data: uploadData, error: uploadError } = await supabase.storage
+        .from('datasets')
+        .upload(filePath, file, {
+          upsert: true,
+          contentType: file.type,
+        })
+      
+      if (uploadError) {
+        throw new Error(`Storage upload failed: ${uploadError.message}`)
+      }
+      
+      // Step 4: Call /register-dataset endpoint with metadata (NOT the file)
+      const registerResponse = await apiService.registerDataset(file.name, filePath)
+      
+      if (registerResponse?.dataset_id) {
+        setActiveDatasetId(registerResponse.dataset_id)
+        
+        // Preview for CSV/TSV/TXT only
+        let rows: string[] = []
+        const lowerName = (file.name || '').toLowerCase()
+        const isTextTable = lowerName.endsWith('.csv') || lowerName.endsWith('.tsv') || lowerName.endsWith('.txt')
+        if (isTextTable) {
+          const text = await file.text()
+          const preview = Papa.parse<string[]>(text, { delimiter: ',', newline: '\n', preview: 6, skipEmptyLines: true }).data as unknown as string[][]
+          rows = (preview || []).map((r: string[] | string) => Array.isArray(r) ? r.join(',') : String(r))
+        }
 
-    await addMessage({
-      id: `${Date.now()}-${Math.random()}`,
-      type: 'assistant',
-      content: `Great! I've received your file "${file.name}".${publicUrl ? '\n\nStored at: ' + publicUrl : ''}${rows.length ? '\n\nPreview:\n' + rows.join('\n') : ''}\n\nHow many synthetic rows would you like me to generate?`,
-      data: publicUrl ? { fileUrl: publicUrl, fileName: file.name } : undefined
-    })
+        await addMessage({
+          id: `${Date.now()}-${Math.random()}`,
+          type: 'assistant',
+          content: `✅ Great! I've uploaded and analyzed your file "${file.name}".${rows.length ? '\n\nPreview:\n' + rows.join('\n') : ''}\n\nI found ${registerResponse.rows || 0} rows and ${registerResponse.columns?.length || 0} columns. How many synthetic rows would you like me to generate?`,
+          dataset_id: registerResponse.dataset_id,
+          data: { 
+            dataset: {
+              id: registerResponse.dataset_id,
+              rows: registerResponse.rows,
+              cols: registerResponse.columns?.length || 0,
+              columns: registerResponse.columns
+            },
+            preview: rows 
+          }
+        })
+
+        // Also parse original data for display
+        if (isTextTable) {
+          const originalText = await file.text()
+          const originalParsed = Papa.parse(originalText, { header: true, skipEmptyLines: true })
+          const originalRows = (originalParsed.data as any[]) || []
+          onOriginalData(originalRows)
+        }
+      } else {
+        throw new Error('Register response missing dataset ID')
+      }
+    } catch (error: any) {
+      console.error('File upload error:', error)
+      const errorMsg = error instanceof ApiError ? error.message : error.message || 'Failed to upload file'
+      await addMessage({
+        id: `${Date.now()}-${Math.random()}`,
+        type: 'assistant',
+        content: `❌ Failed to upload file: ${errorMsg}\n\nPlease try again or contact support if the issue persists.`
+      })
+      toast.error('Failed to upload file')
+    } finally {
+      setIsGenerating(false)
+    }
   }
 
   const extractRequestedRows = (text: string): number | null => {
@@ -409,146 +527,415 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
     return { needsInfo: false, question: '' }
   }
 
+  // Format job completion message with validation and bias info
+  const formatJobCompletionMessage = (jobStatus: any): string => {
+    if (jobStatus.status !== 'success') {
+      return `❌ Generation failed: ${jobStatus.error_text || 'Unknown error'}\n\nPlease try again or contact support if the issue persists.`
+    }
+
+    const validation = jobStatus.validation || {}
+    const biasReport = jobStatus.bias_report || {}
+    const downloadUrl = jobStatus.download_url || jobStatus.tables?.[0]?.download_url
+
+    // Extract validation metrics
+    const ksDrift = validation.ks_drift || {}
+    const tvdDrift = validation.tvd_drift || {}
+    const correlationDrift = validation.correlation_drift || {}
+    const overallQuality = validation.overall_quality_score || 0.0
+
+    // Calculate averages
+    const ksValues = Object.values(ksDrift) as number[]
+    const tvdValues = Object.values(tvdDrift) as number[]
+    const avgKs = ksValues.length > 0 ? ksValues.reduce((a, b) => a + b, 0) / ksValues.length : 0
+    const avgTvd = tvdValues.length > 0 ? tvdValues.reduce((a, b) => a + b, 0) / tvdValues.length : 0
+    const corrScore = correlationDrift.drift_score || 0.0
+
+    let message = `✅ **Your synthetic dataset is ready!**\n\n`
+    message += `📊 **Generation Summary:**\n`
+    message += `• Model Used: ${jobStatus.model_used || 'SDV'}\n`
+    message += `• Rows Generated: ${jobStatus.rows || 'N/A'}\n`
+    if (jobStatus.finished_at && jobStatus.started_at) {
+      const duration = Math.round((new Date(jobStatus.finished_at).getTime() - new Date(jobStatus.started_at).getTime()) / 1000)
+      message += `• Processing Time: ${duration}s\n`
+    }
+
+    message += `\n📈 **Validation Metrics:**\n`
+    message += `• KS Drift: ${avgKs.toFixed(3)} (avg)\n`
+    message += `• TVD Drift: ${avgTvd.toFixed(3)} (avg)\n`
+    message += `• Correlation Drift: ${corrScore.toFixed(3)}\n`
+    message += `• Overall Quality Score: ${overallQuality.toFixed(3)}/1.0\n`
+
+    // Add bias report if available
+    const sensitiveColumns = biasReport.sensitive_columns_found || []
+    if (sensitiveColumns.length > 0) {
+      message += `\n⚖️ **Fairness Analysis:**\n`
+      message += `• Sensitive Columns: ${sensitiveColumns.join(', ')}\n`
+      const biasRisk = biasReport.overall_bias_risk_score || 0.0
+      const riskLabel = biasRisk < 0.2 ? 'low' : biasRisk < 0.4 ? 'moderate' : 'high'
+      message += `• Bias Risk Score: ${biasRisk.toFixed(3)} (${riskLabel})\n`
+    }
+
+    if (downloadUrl) {
+      message += `\n🔗 **Download:** [Click here to download your synthetic data](${downloadUrl})`
+    }
+
+    return message
+  }
+
+  // Poll job status and update UI using the hook
+  const startJobPolling = (jobId: string, messageId: string) => {
+    setActiveJobId(jobId)
+    setIsGenerating(true)
+
+    // Start polling with callbacks
+    pollJob(
+      jobId,
+      // onSuccess callback
+      async (status) => {
+        // Format completion message
+        const completionMessage = formatJobCompletionMessage(status)
+        
+        // Update message with completion details
+        setMessages(prev => prev.map(msg => 
+          msg.id === messageId 
+            ? { 
+                ...msg, 
+                content: completionMessage,
+                job_id: jobId,
+                data: {
+                  job_status: status,
+                  download_url: status.download_url || status.tables?.[0]?.download_url,
+                  validation: status.validation,
+                  bias_report: status.bias_report
+                }
+              }
+            : msg
+        ))
+
+        // Download and parse the synthetic data if URL is available
+        if (status.download_url || status.tables?.[0]?.download_url) {
+          try {
+            const downloadUrl = status.download_url || status.tables?.[0]?.download_url
+            const response = await fetch(downloadUrl)
+            const csvText = await response.text()
+            const parsed = Papa.parse(csvText, { header: true, skipEmptyLines: true })
+            const syntheticData = (parsed.data as any[]) || []
+            
+            if (syntheticData.length > 0) {
+              onDataGenerated({
+                data: syntheticData,
+                metadata: {
+                  rows_generated: syntheticData.length,
+                  columns: Object.keys(syntheticData[0]),
+                  model_used: status.model_used || 'SDV'
+                }
+              })
+            }
+          } catch (err) {
+            console.warn('Failed to download synthetic data:', err)
+          }
+        }
+
+        setIsGenerating(false)
+        toast.success('Synthetic data generation completed!')
+      },
+      // onError callback
+      (error) => {
+        console.error('Job polling error:', error)
+        const errorMsg = error.message || 'Polling failed'
+        
+        setMessages(prev => prev.map(msg => 
+          msg.id === messageId 
+            ? { 
+                ...msg, 
+                content: `❌ Generation error: ${errorMsg}\n\nPlease check the job status or try again.`,
+                job_id: jobId
+              }
+            : msg
+        ))
+        setIsGenerating(false)
+        toast.error('Generation failed')
+      }
+    )
+  }
+
+  // Update message with polling status
+  useEffect(() => {
+    if (jobStatus && activeJobId) {
+      // Find the message with this job ID
+      const statusValue = jobStatus.status || 'processing'
+      const statusText = statusValue === 'pending' 
+        ? '⏳ Generation queued...' 
+        : statusValue === 'processing'
+        ? '🔄 Generating synthetic data...'
+        : statusValue || 'Processing...'
+      
+      setMessages(prev => prev.map(msg => 
+        msg.job_id === activeJobId && (statusValue === 'pending' || statusValue === 'processing')
+          ? { ...msg, content: statusText }
+          : msg
+      ))
+    }
+  }, [jobStatus, activeJobId])
+
+  // Cleanup polling on unmount
+  useEffect(() => {
+    return () => {
+      stopPolling()
+    }
+  }, [stopPolling])
+
+  // Handle chat response and trigger generation if ready
+  const handleChatResponse = async (response: any, loadingMsgId: string) => {
+    try {
+      // Extract assistant message from all possible response structures
+      // Priority: response > reply > message > output
+      const assistantMessage = response?.response || response?.reply || response?.message || response?.output || null
+      
+      // Extract metadata fields
+      const route = response?.route
+      const ready_for_tool = response?.ready_for_tool
+      const intent = response?.intent
+      const next_step = response?.next_step
+      const metadata = response?.metadata || {}
+      
+      // Check for synthetic_csv in response (from simplified /chat endpoint)
+      const synthetic_csv = response?.synthetic_csv
+      let downloadUrl: string | null = null
+      
+      if (synthetic_csv) {
+        // Create Blob from CSV string
+        const blob = new Blob([synthetic_csv], { type: 'text/csv' })
+        downloadUrl = URL.createObjectURL(blob)
+      }
+
+      // ALWAYS ensure we have an assistant message to display
+      if (!assistantMessage || assistantMessage.trim() === '') {
+        console.warn('No assistant message found in response:', response)
+        // Update loading message with fallback
+        setMessages(prev => prev.map(msg => 
+          msg.id === loadingMsgId 
+            ? { ...msg, content: 'Sorry, I received a response but couldn\'t extract the message. Please try again.' }
+            : msg
+        ))
+        return
+      }
+
+      // ALWAYS update the assistant message with the extracted response
+      setMessages(prev => prev.map(msg => 
+        msg.id === loadingMsgId 
+          ? { 
+              ...msg, 
+              content: assistantMessage,
+              data: {
+                ...metadata,
+                route,
+                next_step,
+                ready_for_tool,
+                intent,
+                synthetic_csv: synthetic_csv || undefined,
+                download_url: downloadUrl || undefined
+              }
+            }
+          : msg
+      ))
+      
+      // If we have synthetic CSV, trigger data generation callback
+      if (synthetic_csv) {
+        try {
+          // Parse CSV to array for display
+          const parsed = Papa.parse(synthetic_csv, { header: true, skipEmptyLines: true })
+          const syntheticData = (parsed.data as any[]) || []
+          onDataGenerated(syntheticData)
+          toast.success('Synthetic data generated successfully!')
+        } catch (parseError) {
+          console.error('Failed to parse synthetic CSV:', parseError)
+          // Still show success, user can download
+          toast.success('Synthetic data generated! Download available.')
+        }
+      }
+
+      // Check if ready to trigger generation
+      if (ready_for_tool && route === 'generate' && intent) {
+        try {
+          // Show generation started message (in addition to the assistant message)
+          const genMsgId = `${Date.now()}-${Math.random()}`
+          await addMessage({
+            id: genMsgId,
+            type: 'assistant',
+            content: '🚀 Generation started… This may take a few seconds.',
+            dataset_id: activeDatasetId || intent.dataset_reference || undefined
+          })
+
+          // Prepare intent JSON
+          const intentJson = JSON.stringify(intent)
+
+          // Call /generate endpoint
+          const generateResponse = await apiService.generateData({
+            intent_json: intentJson,
+            dataset_id: activeDatasetId || intent.dataset_reference || undefined
+          })
+
+          if (generateResponse?.job_id) {
+            // Update message with job ID
+            setMessages(prev => prev.map(msg => 
+              msg.id === genMsgId 
+                ? { ...msg, job_id: generateResponse.job_id }
+                : msg
+            ))
+
+            // Start polling job status
+            await startJobPolling(generateResponse.job_id, genMsgId)
+          } else {
+            throw new Error('No job_id returned from generate endpoint')
+          }
+        } catch (error: any) {
+          console.error('Generation trigger error:', error)
+          const errorMsg = error instanceof ApiError ? error.message : error.message || 'Failed to start generation'
+          
+          await addMessage({
+            id: `${Date.now()}-${Math.random()}`,
+            type: 'assistant',
+            content: `❌ Failed to start generation: ${errorMsg}\n\nPlease try again or contact support.`
+          })
+          toast.error('Failed to start generation')
+        }
+      }
+    } catch (parseError: any) {
+      // If JSON parsing or any other error occurs, show fallback message
+      console.error('Error parsing chat response:', parseError)
+      setMessages(prev => prev.map(msg => 
+        msg.id === loadingMsgId 
+          ? { ...msg, content: 'Sorry, I couldn\'t understand that response. Please try again.' }
+          : msg
+      ))
+      toast.error('Failed to parse chat response')
+    }
+  }
+
+  // Main handler for user text submission
   const handleTextSubmit = async () => {
-    if (!inputText.trim() && !uploadedFile) return
-
     const userMessage = inputText.trim()
-    let requestedRows: number | null = null
+    if (!userMessage && !uploadedFile) return
 
+    // Add user message first
     if (userMessage) {
-      // Add user message first
       await addMessage({
         id: `${Date.now()}-${Math.random()}`,
         type: 'user',
         content: userMessage
       })
       setInputText('')
-
-      // Check if it's a casual conversation
-      if (isCasualConversation(userMessage)) {
-        // Respond to casual conversation
-        await addMessage({
-          id: `${Date.now()}-${Math.random()}`,
-          type: 'assistant',
-          content: getCasualResponse(userMessage)
-        })
-        return
-      }
-
-      // Check if user wants to generate data but missing information
-      const missingInfo = askForMissingInfo(userMessage, uploadedFile !== null)
-      if (missingInfo.needsInfo) {
-        await addMessage({
-          id: `${Date.now()}-${Math.random()}`,
-          type: 'assistant',
-          content: missingInfo.question
-        })
-        return
-      }
-
-      // Extract requested rows for data generation
-      requestedRows = extractRequestedRows(userMessage) || null
     }
 
-    // If user just uploaded a file without a message
-    if (uploadedFile && !userMessage) {
-      // File was just uploaded, wait for user to specify what to do
-      return
-    }
+    // Always use /chat endpoint for chat-first pipeline
+    setIsGenerating(true)
+    const loadingMsgId = `${Date.now()}-${Math.random()}`
+    
+    // Show loading message
+    await addMessage({
+      id: loadingMsgId,
+      type: 'assistant',
+      content: '💭 Thinking...'
+    })
 
-    if (uploadedFile) {
-      if (!requestedRows) {
-        await addMessage({ 
-          id: `${Date.now()}-${Math.random()}`, 
-          type: 'assistant', 
-          content: "I see you've uploaded a file! How many synthetic rows would you like me to generate?\n\nFor example, say: 'generate 500 rows' or '1000 records please'" 
-        })
-        return
-      }
-      // Has file and rows - proceed with generation
-      await handleGenerate(requestedRows, userMessage || (messages.filter(m=>m.type==='user').slice(-1)[0]?.content || ''))
-    } else if (requestedRows) {
-      // Check if we have enough information to generate from scratch
-      const dataType = extractDataType(userMessage)
+    try {
+      const cid = chatId || await ensureChatId()
       
-      if (!dataType && requestedRows) {
-        // Has rows but no clear data type - ask for clarification
-        await addMessage({
-          id: `${Date.now()}-${Math.random()}`,
-          type: 'assistant',
-          content: `Great! I'll generate ${requestedRows} rows. What type of data would you like? 🎯\n\nFor example:\n• Customer records (name, email, age, phone)\n• Employee data (name, department, salary, hire_date)\n• Sales transactions (date, product, amount, customer)\n• Healthcare patients (patient_id, age, diagnosis, treatment)\n\nOr describe the columns you need!`
-        })
-        return
+      // Call /chat endpoint
+      const chatResponse = await apiService.sendChatMessage(userMessage, cid || undefined)
+
+      // Ensure we got a valid response
+      if (!chatResponse) {
+        throw new Error('Empty response from chat endpoint')
       }
 
-      // Has both rows and data type - send to backend agent for real generation
-      setIsGenerating(true)
-      const loadingMsgId = `${Date.now()}-${Math.random()}`
-      addMessage({ id: loadingMsgId, type: 'assistant', content: `🔄 Generating ${requestedRows} ${dataType || 'synthetic'} records using AI models...` })
-      try {
-        const cid = chatId || await ensureChatId() || 'default'
+      // Handle chat response (will auto-trigger generation if ready)
+      await handleChatResponse(chatResponse, loadingMsgId)
+
+      // Message already updated by handleChatResponse, no need to update again
+
+    } catch (error: any) {
+      console.error('Chat error:', error)
+      
+      // Extract error message
+      let errorMsg = 'Chat request failed'
+      if (error instanceof ApiError) {
+        errorMsg = error.message || `Server error: ${error.status || 'Unknown'}`
+      } else if (error.message) {
+        errorMsg = error.message
+      } else if (typeof error === 'string') {
+        errorMsg = error
+      }
+
+      // ALWAYS show error message in chat - never silently fail
+      setMessages(prev => prev.map(msg => 
+        msg.id === loadingMsgId 
+          ? { 
+              ...msg, 
+              content: `❌ Error: ${errorMsg}\n\nPlease try again or contact support if the issue persists.` 
+            }
+          : msg
+      ))
+      toast.error('Chat request failed')
+
+      // Only fallback to /generate if it's a 500 or network error AND we have a file
+      const shouldFallback = (
+        error instanceof ApiError && 
+        (error.status === 500 || error.status === undefined)
+      ) || (
+        error.code === 'ERR_NETWORK' || 
+        error.message?.includes('timeout') ||
+        error.message?.includes('Network')
+      )
+
+      if (shouldFallback && uploadedFile) {
+        // Fallback to old /generate endpoint only for file uploads with network/server errors
+        toast.warning('Chat endpoint unavailable, using direct generation')
         
-        // Call the backend agent to generate real synthetic data
-        const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'}/chat/`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            message: userMessage,
-            session_id: cid
+        try {
+          const requestedRows = extractRequestedRows(userMessage) || 100
+          const formData = new FormData()
+          formData.append('file', uploadedFile)
+          formData.append('num_rows', requestedRows.toString())
+          if (userMessage) formData.append('prompt', userMessage)
+
+          const { upload, endpoints } = await import('@/lib/api')
+          const genResponse = await upload(endpoints.generate, formData)
+
+          // Add fallback success message
+          await addMessage({
+            id: `${Date.now()}-${Math.random()}`,
+            type: 'assistant',
+            content: `✅ Generated ${genResponse.metadata?.rows_generated || requestedRows} rows using SDV fallback.`,
+            data: genResponse
           })
-        })
 
-        if (!response.ok) {
-          throw new Error(`Backend error: ${response.statusText}`)
-        }
-
-        const result = await response.json()
-        
-        // Check if data was generated and update accordingly
-        if (result.metadata?.file_path || result.metadata?.data) {
-          toast.success('✅ Synthetic data generated successfully!')
-          if (result.metadata?.data) {
-            onDataGenerated(result.metadata.data)
+          if (genResponse.data) {
+            onDataGenerated(genResponse)
           }
+          toast.success('Generated data using fallback')
+        } catch (fallbackError: any) {
+          const fallbackErrorMsg = fallbackError instanceof ApiError 
+            ? fallbackError.message 
+            : fallbackError.message || 'Generation failed'
+          
+          // Show fallback error message
+          await addMessage({
+            id: `${Date.now()}-${Math.random()}`,
+            type: 'assistant',
+            content: `❌ Fallback generation failed: ${fallbackErrorMsg}\n\nPlease try again or contact support.`
+          })
+          toast.error('Fallback generation failed')
         }
-        
-        // Update message with backend response
-        setMessages(prev => prev.map(msg => msg.id === loadingMsgId ? { 
-          ...msg, 
-          content: result.response,
-          data: result.metadata
-        } : msg))
-      } catch (e: any) {
-        console.error('Generation error:', e)
-        const errorMsg = e.message || 'Unknown error'
-        setMessages(prev => prev.map(msg => msg.id === loadingMsgId ? { 
-          ...msg, 
-          content: `❌ Failed to generate data: ${errorMsg}\n\nPlease check that the backend is running and try again.` 
-        } : msg))
-        toast.error('Failed to generate data')
-      } finally {
-        setIsGenerating(false)
       }
-    } else if (userMessage && hasDataGenerationIntent(userMessage)) {
-      // User wants to generate data but we don't have enough info
-      await addMessage({
-        id: `${Date.now()}-${Math.random()}`,
-        type: 'assistant',
-        content: "I'd love to help you generate data! To get started, I need:\n\n1️⃣ **Number of rows** (e.g., 500, 1000, 5000)\n2️⃣ **Type of data** (e.g., customer records, transactions, employee data)\n\nFor example, try: 'Generate 1000 customer records' or 'Create 500 sales transactions'\n\nOr you can upload a CSV file and I'll create similar synthetic data! 📁"
-      })
-    } else if (userMessage) {
-      // If there's a message but no clear data generation intent, provide helpful guidance
-      await addMessage({
-        id: `${Date.now()}-${Math.random()}`,
-        type: 'assistant',
-        content: "I can help you generate synthetic data! Here are some things you can try:\n\n• Upload a CSV file and tell me how many rows to generate\n• Say something like 'generate 1000 customer records with name, email, age'\n• Ask me 'what can you do?' to learn more\n\nWhat would you like to do? 🎲"
-      })
+    } finally {
+      setIsGenerating(false)
     }
   }
 
   const handleGenerate = async (numRows: number = 100, promptText?: string) => {
     setIsGenerating(true)
-    abortControllerRef.current = new AbortController()
     
     const loadingMsgId = `${Date.now()}-${Math.random()}`
     addMessage({
@@ -558,15 +945,14 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
     })
 
     const startTime = Date.now()
-    const apiBase = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000').replace(/\/$/, '')
 
     try {
       // Check if backend is reachable
-      console.log('Attempting to connect to backend:', apiBase)
+      console.log('Attempting to connect to backend')
 
       // Quick health probe for chat; if unavailable, jump to fallback
       try {
-        await axios.get(`${apiBase}/chat/health`, { timeout: 10000 })
+        await apiService.checkHealth()
       } catch (healthErr: any) {
         console.log('Chat health check failed, falling back to direct /generate:', healthErr.message)
         throw new Error('chat-unavailable')
@@ -581,50 +967,90 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
         userMessage = `Generate synthetic data from the uploaded file: ${uploadedFile.name}`
       }
       
-      // Call LangChain agent /chat endpoint
-      const response = await axios.post(
-        `${apiBase}/chat`,
-        {
-          message: userMessage,
-          session_id: cid || 'default'
-        },
-        {
-          timeout: 180000, // 3 minutes for LLM + SDV processing
-          signal: abortControllerRef.current.signal,
-          withCredentials: false
-        }
+      // Call LangChain agent /chat endpoint using apiService
+      const agentResponse = await apiService.sendChatMessage(
+        userMessage,
+        cid || 'default'
       )
-
-      const agentResponse = response.data
       const processingTime = Date.now() - startTime
       
       // Agent response contains: { response: string, metadata: {...}, session_id: string }
       const assistantMessage = agentResponse.response || 'Generation complete!'
       const metadata = agentResponse.metadata || {}
       
-      // If agent generated data, load it
-      if (metadata.file_path) {
-        toast.success('Synthetic data generated by AI agent!')
-      }
-
-      // Attempt to attach concrete data for download by invoking SDV /generate when needed
+      // Check if agent returned data directly in metadata
       let attachedData: any | null = null
-      try {
-        const apiBase = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000').replace(/\/$/, '')
-        // Prefer the explicit numRows passed to handleGenerate; fall back to rows mentioned in assistant text
-        const inferredRows = extractRequestedRows(assistantMessage) || numRows
-        if ((uploadedFile || inferredRows) && !metadata.data) {
-          const fd = new FormData()
-          if (uploadedFile) fd.append('file', uploadedFile)
-          if (inferredRows) fd.append('num_rows', String(inferredRows))
-          const userMessage = (promptText || inputText || '').trim()
-          if (userMessage) fd.append('prompt', userMessage)
-          const gen = await axios.post(`${apiBase}/generate`, fd, { timeout: 180000 })
-          attachedData = gen.data
-          onDataGenerated(attachedData)
+      
+      if (metadata.data && Array.isArray(metadata.data)) {
+        // Agent returned data directly - format it properly
+        attachedData = {
+          data: metadata.data,
+          metadata: {
+            rows_generated: metadata.num_rows || metadata.data.length,
+            columns: metadata.columns || (metadata.data[0] ? Object.keys(metadata.data[0]) : []),
+            column_names: metadata.columns || (metadata.data[0] ? Object.keys(metadata.data[0]) : []),
+            model_used: metadata.model_used || 'SDV'
+          }
         }
-      } catch (_) {
-        // Non-fatal: chat response still returned; user can retry SDV generation
+        onDataGenerated(attachedData)
+        toast.success(`Synthetic data generated: ${metadata.data.length} rows`)
+      } else if (metadata.file_path) {
+        // Agent generated file but didn't return data - try to fetch it
+        toast.success('Synthetic data generated by AI agent!')
+        
+        // Attempt to attach concrete data for download by invoking SDV /generate when needed
+        try {
+          // Prefer the explicit numRows passed to handleGenerate; fall back to rows mentioned in assistant text
+          const inferredRows = extractRequestedRows(assistantMessage) || numRows
+          if ((uploadedFile || inferredRows) && !metadata.data) {
+            // If we have a file, upload it first and then generate
+            if (uploadedFile) {
+              const uploadResult = await apiService.uploadDataset(uploadedFile)
+              const datasetId = uploadResult?.dataset?.id || uploadResult?.id
+              
+              if (datasetId) {
+                const intentJson = JSON.stringify({
+                  num_rows: inferredRows,
+                  model_preference: 'gaussian_copula'
+                })
+                const genResult = await apiService.generateData({
+                  intent_json: intentJson,
+                  dataset_id: datasetId
+                })
+                
+                // Poll for job completion
+                if (genResult?.job_id) {
+                  const jobResult = await apiService.pollJobStatus(genResult.job_id, {
+                    interval: 2000,
+                    maxAttempts: 150,
+                    onProgress: (status) => {
+                      console.log('Job progress:', status)
+                    }
+                  })
+                  
+                  if (jobResult?.job?.result_url) {
+                    // Fetch the result data
+                    const response = await fetch(jobResult.job.result_url)
+                    const csvText = await response.text()
+                    const parsed = Papa.parse(csvText, { header: true, skipEmptyLines: true })
+                    attachedData = {
+                      data: parsed.data,
+                      metadata: {
+                        rows_generated: parsed.data.length,
+                        columns: parsed.meta?.fields || [],
+                        model_used: jobResult.job.model_used || 'SDV'
+                      }
+                    }
+                    onDataGenerated(attachedData)
+                  }
+                }
+              }
+            }
+          }
+        } catch (err: any) {
+          console.warn('Failed to fetch generated data:', err)
+          // Non-fatal: chat response still returned; user can retry SDV generation
+        }
       }
       
       // Parse original data only for CSV/TSV/TXT if file was uploaded
@@ -641,9 +1067,10 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
       }
 
       // Save project to Supabase (database + optional storage)
+      // Only save if user is authenticated and Supabase is configured
       try {
         const { isSupabaseConfigured } = await import('@/lib/supabase')
-        if (isSupabaseConfigured && uploadedFile) {
+        if (isSupabaseConfigured && uploadedFile && user) {
           const project = await createProject({
             name: uploadedFile.name.replace(/\.\w+$/, ''),
             description: `AI-generated synthetic data`,
@@ -660,7 +1087,10 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
         }
       } catch (dbError: any) {
         const message = dbError?.message || 'Failed to save project metadata'
-        toast.error(message)
+        // Only show error if it's not an authentication error
+        if (!message.includes('Not authenticated')) {
+          toast.error(message)
+        }
       }
 
       // Replace loading message with AI agent's response (attach data if present)
@@ -679,39 +1109,72 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
     } catch (error: any) {
       // Fallback to /generate when chat is unavailable or fails
       try {
-        const apiBase = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000').replace(/\/$/, '')
-        const fd = new FormData()
-        if (uploadedFile) fd.append('file', uploadedFile)
-        fd.append('num_rows', String(numRows))
-        const userMessage = (promptText || inputText || '').trim()
-        if (userMessage) fd.append('prompt', userMessage)
+        if (uploadedFile) {
+          // Upload file first, then generate
+          const uploadResult = await apiService.uploadDataset(uploadedFile)
+          const datasetId = uploadResult?.dataset?.id || uploadResult?.id
+          
+          if (datasetId) {
+            const intentJson = JSON.stringify({
+              num_rows: numRows,
+              model_preference: 'gaussian_copula'
+            })
+            const genResult = await apiService.generateData({
+              intent_json: intentJson,
+              dataset_id: datasetId
+            })
+            
+            // Poll for job completion
+            if (genResult?.job_id) {
+              const jobResult = await apiService.pollJobStatus(genResult.job_id, {
+                interval: 2000,
+                maxAttempts: 150,
+                onProgress: (status) => {
+                  console.log('Job progress:', status)
+                }
+              })
+              
+              if (jobResult?.job?.result_url) {
+                // Fetch the result data
+                const response = await fetch(jobResult.job.result_url)
+                const csvText = await response.text()
+                const parsed = Papa.parse(csvText, { header: true, skipEmptyLines: true })
+                const synthetic = {
+                  data: parsed.data,
+                  metadata: {
+                    rows_generated: parsed.data.length,
+                    columns: parsed.meta?.fields || [],
+                    model_used: jobResult.job.model_used || 'SDV'
+                  }
+                }
+                
+                // Provide data to parent for rendering
+                onDataGenerated(synthetic)
 
-        const gen = await axios.post(`${apiBase}/generate`, fd, { timeout: 180000 })
-        const synthetic = gen.data
+                // Update assistant message with SDV success
+                setMessages(prev => prev.map(msg => 
+                  msg.id === loadingMsgId 
+                    ? {
+                        ...msg,
+                        content: `✅ Generated ${synthetic?.metadata?.rows_generated ?? numRows} rows using SDV.`,
+                        data: synthetic
+                      }
+                    : msg
+                ))
 
-        // Provide data to parent for rendering
-        onDataGenerated(synthetic)
-
-        // Update assistant message with SDV success
-        setMessages(prev => prev.map(msg => 
-          msg.id === loadingMsgId 
-            ? {
-                ...msg,
-                content: `✅ Generated ${synthetic?.metadata?.rows_generated ?? numRows} rows using SDV.`,
-                data: synthetic
+                // Also push a dedicated assistant message with the dataset for clear visibility and download
+                await addMessage({
+                  id: `${Date.now()}-${Math.random()}`,
+                  type: 'assistant',
+                  content: `Here is your generated dataset (${synthetic?.metadata?.rows_generated ?? numRows} rows). You can preview a few rows below or download the full CSV.`,
+                  data: synthetic
+                })
+                toast.success('Generated data using SDV fallback')
+                return
               }
-            : msg
-        ))
-
-        // Also push a dedicated assistant message with the dataset for clear visibility and download
-        await addMessage({
-          id: `${Date.now()}-${Math.random()}`,
-          type: 'assistant',
-          content: `Here is your generated dataset (${synthetic?.metadata?.rows_generated ?? numRows} rows). You can preview a few rows below or download the full CSV.`,
-          data: synthetic
-        })
-        toast.success('Generated data using SDV fallback')
-        return
+            }
+          }
+        }
       } catch (fallbackErr: any) {
         // If fallback also fails, show error
         if (fallbackErr.name === 'AbortError') {
@@ -722,7 +1185,7 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
         if (fallbackErr.response) {
           errorMessage = fallbackErr.response.data?.detail || fallbackErr.response.data?.message || `Server error: ${fallbackErr.response.status}`
         } else if (fallbackErr.request) {
-          errorMessage = `Backend server timeout. The server may be processing your request. API URL: ${apiBase}`
+          errorMessage = `Backend server timeout. The server may be processing your request.`
         } else {
           errorMessage = fallbackErr.message || 'Network error occurred'
         }
@@ -735,11 +1198,34 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
       }
     } finally {
       setIsGenerating(false)
-      abortControllerRef.current = null
     }
   }
 
   const downloadCSV = (data: any) => {
+    // Handle synthetic_csv from chat response
+    if (data?.synthetic_csv) {
+      const blob = new Blob([data.synthetic_csv], { type: 'text/csv' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = 'synthetic_data.csv'
+      a.click()
+      URL.revokeObjectURL(url)
+      toast.success('Downloaded synthetic data')
+      return
+    }
+    
+    // Handle download_url from chat response
+    if (data?.download_url) {
+      const a = document.createElement('a')
+      a.href = data.download_url
+      a.download = 'synthetic_data.csv'
+      a.click()
+      toast.success('Downloaded synthetic data')
+      return
+    }
+    
+    // Legacy: handle data.data array
     if (!data || !data.data) return
     
     const rows = data.data
@@ -799,7 +1285,16 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
                       type="file"
                       accept=".csv,.tsv,.txt,.json,.xls,.xlsx,application/pdf,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv"
                       className="hidden"
-                      onChange={(e) => { const f = e.target.files?.[0]; if (f) handleFileUpload(f); if (heroFileInputRef.current) heroFileInputRef.current.value = '' }}
+                      onChange={(e) => { 
+                        const f = e.target.files?.[0]; 
+                        if (f && f instanceof File) {
+                          handleFileUpload(f);
+                        } else if (f) {
+                          console.error('File input error: Not a File instance', f);
+                          toast.error('Invalid file selection');
+                        }
+                        if (heroFileInputRef.current) heroFileInputRef.current.value = '' 
+                      }}
                     />
                     <button
                       className="absolute right-3 bottom-3 rounded-full p-2 bg-slate-900 text-white dark:bg-slate-800 hover:opacity-90"
@@ -823,7 +1318,16 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
         </div>
       ) : (
         <>
-          <div className="flex-1 overflow-y-auto" onDragOver={(e) => { e.preventDefault() }} onDrop={(e) => { e.preventDefault(); const f = e.dataTransfer.files?.[0]; if (f) handleFileUpload(f) }}>
+          <div className="flex-1 overflow-y-auto" onDragOver={(e) => { e.preventDefault() }} onDrop={(e) => { 
+            e.preventDefault(); 
+            const f = e.dataTransfer.files?.[0]; 
+            if (f && f instanceof File) {
+              handleFileUpload(f);
+            } else if (f) {
+              console.error('Drag and drop error: Not a File instance', f);
+              toast.error('Invalid file selection');
+            }
+          }}>
             <div className="max-w-3xl mx-auto px-4 py-6 space-y-6">
               <AnimatePresence>
                 {messages.map((msg) => (
@@ -854,14 +1358,27 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
                             ) : (
                               <>
                                 <p className="whitespace-pre-wrap">{msg.content}</p>
-                                {msg.data && (
+                                {(msg.data?.synthetic_csv || msg.data?.download_url || msg.data?.data) && (
                                   <div className="mt-4">
-                                    <DataTable data={msg.data.data?.slice(0, 5) || []} />
+                                    {msg.data?.data && (
+                                      <DataTable data={msg.data.data?.slice(0, 5) || []} />
+                                    )}
                                     <Button onClick={() => downloadCSV(msg.data)} className="mt-4 rounded-full" size="sm">
                                       <Download className="w-4 h-4 mr-2" />
                                       Download CSV
                                     </Button>
                                   </div>
+                                )}
+                                {/* Render Validation and Bias Panels for assistant messages */}
+                                {msg.type === 'assistant' && (
+                                  <>
+                                    {(msg.data?.validation || msg.data?.job_status?.validation) && (
+                                      <ValidationPanel validation={(msg.data?.validation || msg.data?.job_status?.validation) as ValidationReport} />
+                                    )}
+                                    {(msg.data?.bias_report || msg.data?.job_status?.bias_report) && (
+                                      <BiasPanel bias={(msg.data?.bias_report || msg.data?.job_status?.bias_report) as BiasReport} />
+                                    )}
+                                  </>
                                 )}
                                 {msg.type === 'user' && (
                                   <div className="flex gap-1 mt-2">
@@ -926,7 +1443,16 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
                   />
                 </div>
                 <div className="flex items-center gap-1">
-                  <input id="chat-file-input" ref={fileInputRef} type="file" accept=".csv,.tsv,.txt,.json,.xls,.xlsx,application/pdf,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) handleFileUpload(f); if (fileInputRef.current) fileInputRef.current.value = '' }} />
+                  <input id="chat-file-input" ref={fileInputRef} type="file" accept=".csv,.tsv,.txt,.json,.xls,.xlsx,application/pdf,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" className="hidden" onChange={(e) => { 
+                    const f = e.target.files?.[0]; 
+                    if (f && f instanceof File) {
+                      handleFileUpload(f);
+                    } else if (f) {
+                      console.error('File input error: Not a File instance', f);
+                      toast.error('Invalid file selection');
+                    }
+                    if (fileInputRef.current) fileInputRef.current.value = '' 
+                  }} />
                   <Button onClick={() => { if (fileInputRef.current) { fileInputRef.current.click() } else { const el = document.getElementById('chat-file-input') as HTMLInputElement | null; el?.click() } }} size="sm" variant="ghost" className="p-2" title="Attach file"><Paperclip className="w-4 h-4" /></Button>
                   <Button onClick={handleTextSubmit} disabled={!inputText.trim() && !uploadedFile} size="sm" className="rounded-full bg-gradient-syntra hover:bg-gradient-syntra-hover">
                     <Send className="w-4 h-4" />

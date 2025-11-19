@@ -1,2 +1,0 @@
-[console_scripts]
-synthgen_backend = main:app

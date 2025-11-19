@@ -1,10 +1,10 @@
 # SynthGen Backend - AI-Powered Synthetic Data API
 
-Backend service for generating synthetic data using LangChain + OpenAI + SDV (Synthetic Data Vault).
+Backend service for generating synthetic data using OpenAI + SDV (Synthetic Data Vault).
 
 ## Features
 
-- 🤖 **Conversational AI Agent**: Natural language interface powered by LangChain
+- 🤖 **Conversational AI Agent**: Natural language interface powered by OpenAI
 - 🧠 **Schema Reasoning**: GPT-4 automatically designs dataset schemas from prompts
 - 🎲 **Multiple SDV Models**: CTGAN, GaussianCopula, CopulaGAN
 - 💬 **Session Memory**: Context-aware conversations
@@ -94,13 +94,13 @@ curl -X POST http://localhost:8000/generate \
 
 ```
 backend/
-├── app/
-│   ├── agents/         # LangChain agent orchestration
-│   ├── chains/         # LLM chains for schema reasoning
-│   ├── tools/          # SDV and visualization tools
-│   ├── memory/         # Session memory management
-│   ├── routes/         # FastAPI routes
-│   └── core/           # Configuration & LLM setup
+├── core/               # Core LLM client (OpenAI)
+├── services/           # Business logic services
+│   ├── intent_service.py    # Intent classification
+│   ├── router_service.py    # Request routing
+│   └── chat_service.py      # Main orchestrator
+├── routes/             # FastAPI routes
+├── app/                # Legacy app directory (deprecated)
 ├── main.py             # FastAPI application entry point
 └── requirements.txt    # Python dependencies
 ```

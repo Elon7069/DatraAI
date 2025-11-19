@@ -235,12 +235,70 @@ export async function upsertChatMeta(chatId: string, meta: Partial<Pick<ChatMeta
 // Datasets (map former Project helpers)
 export async function createProject(project: Project) {
   if (!supabase) throw new Error('Supabase is not configured')
-  const { data: userData } = await supabase.auth.getUser()
+  
+  // Get authenticated user
+  const { data: userData, error: authError } = await supabase.auth.getUser()
+  if (authError) {
+    throw new Error(`Authentication error: ${authError.message}`)
+  }
+  
+  const userId = userData?.user?.id
+  if (!userId) {
+    throw new Error('Not authenticated: No user ID found')
+  }
+
+  // Verify user exists in auth.users (this helps debug FK issues)
+  // Note: If your FK references profiles table, ensure profile exists first
+  try {
+    // Try to ensure profile exists if using profiles table
+    // Include email from userData to ensure profile is complete
+    const { error: profileError } = await supabase
+      .from('profiles')
+      .upsert({ 
+        id: userId,
+        email: userData.user?.email || null
+      }, { 
+        onConflict: 'id',
+        ignoreDuplicates: false
+      })
+    
+    // If profiles table doesn't exist, that's okay - FK might reference auth.users directly
+    if (profileError && !profileError.message.includes('relation') && !profileError.message.includes('does not exist')) {
+      console.warn('Profile upsert warning:', profileError.message)
+      // If upsert fails, try insert (in case profile doesn't exist)
+      const { error: insertError } = await supabase
+        .from('profiles')
+        .insert({ 
+          id: userId,
+          email: userData.user?.email || null,
+          plan: 'free'
+        })
+        .select()
+        .single()
+      
+      if (insertError && !insertError.message.includes('duplicate') && !insertError.message.includes('unique')) {
+        throw new Error(`Failed to create profile: ${insertError.message}`)
+      }
+    }
+  } catch (e: any) {
+    // Profiles table might not exist - that's fine if FK references auth.users
+    // But if FK references profiles, we need to throw the error
+    if (e?.message?.includes('foreign key') || e?.message?.includes('constraint')) {
+      throw new Error(
+        `Profile creation failed: ${e.message}. ` +
+        `The foreign key constraint requires a profile record. ` +
+        `Please ensure your database has a trigger to auto-create profiles, or create the profile manually.`
+      )
+    }
+    console.debug('Profiles check skipped:', e)
+  }
+
+  // Insert dataset
   const { data, error } = await supabase
     .from('datasets')
     .insert([
       {
-        user_id: userData.user?.id,
+        user_id: userId,
         name: project.name,
         description: project.description,
         schema_info: null,
@@ -253,7 +311,21 @@ export async function createProject(project: Project) {
     .select()
     .single()
 
-  if (error) throw error
+  if (error) {
+    // Provide more helpful error messages
+    if (error.code === '23503') {
+      // Foreign key violation
+      throw new Error(
+        `Foreign key constraint violation: The user_id "${userId}" does not exist in the referenced table. ` +
+        `Please check:\n` +
+        `1. Run the diagnostic queries in database_fix.sql\n` +
+        `2. Ensure the foreign key references auth.users(id) or public.profiles(id)\n` +
+        `3. Verify the user exists in the referenced table`
+      )
+    }
+    throw new Error(`Database error: ${error.message} (Code: ${error.code || 'unknown'})`)
+  }
+  
   return data
 }
 
@@ -310,12 +382,16 @@ export async function deleteProject(id: string) {
 // Generation history (map former UsageStat)
 export async function recordUsage(stats: UsageStat & { input_prompt?: string; model_used?: string; dataset_id?: string; parameters?: any }) {
   if (!supabase) throw new Error('Supabase is not configured')
-  const { data: userData } = await supabase.auth.getUser()
+  const { data: userData, error: authError } = await supabase.auth.getUser()
+  if (authError) throw authError
+  const userId = userData?.user?.id
+  if (!userId) throw new Error('Not authenticated')
+  
   const { data, error } = await supabase
     .from('generation_history')
     .insert([
       {
-        user_id: userData.user?.id,
+        user_id: userId,
         dataset_id: stats.dataset_id || null,
         model_used: stats.model_used || 'GaussianCopula',
         input_prompt: stats.input_prompt || null,

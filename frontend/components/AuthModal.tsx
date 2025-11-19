@@ -53,8 +53,9 @@ export default function AuthModal({ isOpen, onCloseAction, mode = 'signin' }: {
 
     try {
       if (!supabase) {
-        throw new Error('Authentication is not configured. Please set Supabase env vars.')
+        throw new Error('Authentication is not configured. Please check your Supabase environment variables.')
       }
+
       if (isSignUp) {
         // Fast signup via server API (creates confirmed user)
         const res = await fetch('/api/auth/fast-signup', {
@@ -62,9 +63,24 @@ export default function AuthModal({ isOpen, onCloseAction, mode = 'signin' }: {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ email, password }),
         })
+        
         const json = await res.json()
+        
         if (!res.ok) {
-          throw new Error(json?.error || 'Sign up failed')
+          // If user already exists, try to sign them in instead
+          if (json?.note === 'user-exists' || json?.error?.toLowerCase().includes('already')) {
+            const { data, error: signInError } = await supabase.auth.signInWithPassword({
+              email,
+              password,
+            })
+            if (signInError) {
+              throw new Error(signInError.message || 'Failed to sign in. Please check your credentials.')
+            }
+            onCloseAction()
+            window.location.href = '/dashboard'
+            return
+          }
+          throw new Error(json?.error || 'Sign up failed. Please try again.')
         }
 
         // Immediately sign in the new user (no email confirmation required)
@@ -72,7 +88,9 @@ export default function AuthModal({ isOpen, onCloseAction, mode = 'signin' }: {
           email,
           password,
         })
-        if (signInError) throw signInError
+        if (signInError) {
+          throw new Error(signInError.message || 'Account created but sign in failed. Please try signing in.')
+        }
         onCloseAction()
         window.location.href = '/dashboard'
       } else {
@@ -80,12 +98,18 @@ export default function AuthModal({ isOpen, onCloseAction, mode = 'signin' }: {
           email,
           password,
         })
-        if (error) throw error
+        if (error) {
+          throw new Error(error.message || 'Invalid email or password. Please try again.')
+        }
+        if (!data?.session) {
+          throw new Error('Sign in failed. No session created.')
+        }
         onCloseAction()
         window.location.href = '/dashboard'
       }
     } catch (err: any) {
-      setError(err.message || 'An error occurred')
+      console.error('Auth error:', err)
+      setError(err.message || 'An error occurred. Please try again.')
     } finally {
       setLoading(false)
     }

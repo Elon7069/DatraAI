@@ -5,16 +5,23 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
+lerna-debug.log*
+.pnpm-store/
 
 # Next.js
 .next/
 .out/
 .vercel/
+.next/cache/
 
-# Env (global)
+# Env files (CRITICAL - Never commit these!)
 .env
 .env.*
 !.env.example
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
 
 # Backend env
 backend/.env
@@ -29,41 +36,79 @@ frontend/.env.*
 
 # Python
 .venv/
+venv/
+ENV/
+env/
 backend/.venv/
+backend/venv/
 __pycache__/
 *.py[cod]
 *.pyo
 *.pyd
+*.so
+*.egg
+*.egg-info/
+dist/
+build/
 *.spec
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+.mypy_cache/
+.dmypy.json
+dmypy.json
 
 # OS / Editor
 .DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
 Thumbs.db
 *.swp
+*.swo
+*~
 .idea/
 .vscode/
+*.sublime-project
+*.sublime-workspace
 
 # Caches
 .cache/
 *.cache
+.parcel-cache/
+.eslintcache
+.stylelintcache
 
 # Coverage
 coverage/
+*.lcov
+.nyc_output/
 
 # Local data
 *.sqlite
+*.sqlite3
 *.db
+*.db-journal
 uploads/
 generated_data/
 visuals/
+temp/
+tmp/
+*.tmp
 
 # Backend generated
 backend/generated_data/
 backend/visuals/
+backend/temp/
+backend/tmp/
 
 # Build artifacts
 build/
 dist/
+*.tsbuildinfo
 
 # Cursor IDE
 .cursor/
@@ -72,3 +117,25 @@ dist/
 **/config.local.*
 **/*secret*
 **/*private*
+**/*key*
+**/*credential*
+**/*password*
+
+# Test outputs
+test-results/
+playwright-report/
+playwright/.cache/
+
+# Package manager locks (optional - some teams commit these)
+# package-lock.json
+# yarn.lock
+# pnpm-lock.yaml
+
+# OS specific
+*.lnk
+
+# Temporary files
+*.bak
+*.backup
+*.old
+*.orig

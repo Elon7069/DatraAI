@@ -6,7 +6,8 @@ import Link from 'next/link'
 import { 
   Database, 
   Plus, 
-  FolderOpen, 
+  FolderOpen,
+  Clock,
   ChevronLeft,
   ChevronRight
 } from 'lucide-react'
@@ -94,6 +95,24 @@ export default function Sidebar({ isOpen, setIsOpen }: SidebarProps) {
             >
               <FolderOpen className="w-5 h-5" />
               {isOpen && <span className="ml-3">My Projects</span>}
+            </Button>
+          </Link>
+          <Link href="/dashboard/datasets">
+            <Button
+              variant="ghost"
+              className={`w-full justify-start ${isOpen ? 'px-4' : 'px-2'}`}
+            >
+              <Database className="w-5 h-5" />
+              {isOpen && <span className="ml-3">Datasets</span>}
+            </Button>
+          </Link>
+          <Link href="/dashboard/jobs">
+            <Button
+              variant="ghost"
+              className={`w-full justify-start ${isOpen ? 'px-4' : 'px-2'}`}
+            >
+              <Clock className="w-5 h-5" />
+              {isOpen && <span className="ml-3">Jobs</span>}
             </Button>
           </Link>
         </div>

@@ -68,7 +68,10 @@ export default function ProjectsPage() {
       setProjects(projectsList)
       setFilteredProjects(projectsList)
     } catch (error) {
-      console.error('Failed to load projects:', error)
+      if (process.env.NODE_ENV === 'development') {
+        console.error('Failed to load projects:', error)
+      }
+      toast.error('Failed to load projects. Please try again.')
     }
   }
 

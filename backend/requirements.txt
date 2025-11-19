@@ -11,17 +11,15 @@ tqdm
 PyPDF2
 chardet
 openpyxl
-langchain>=0.2.0,<1.0.0
-langchain-openai>=0.1.0,<1.0.0
-langchain-community>=0.2.0,<1.0.0
 openai>=1.0.0
+aiohttp
 tiktoken
 python-dotenv
 matplotlib
 seaborn
 plotly
 sse-starlette
-supabase
+supabase>=2.0.0,<3.0.0
 scipy
 numpy
 
