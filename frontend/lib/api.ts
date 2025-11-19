@@ -1,5 +1,10 @@
+<<<<<<< HEAD
 import axios, { AxiosInstance, AxiosError, AxiosRequestConfig, AxiosResponse } from 'axios';
 import { supabase } from './supabase';
+=======
+import axios from 'axios';
+import { toast } from 'sonner';
+>>>>>>> c7c9f303f6ae11f833f76cd3ea1e3e64e928015d
 
 // Base URL from environment variable
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
@@ -180,13 +185,14 @@ export const endpoints = {
   registerDataset: '/api/register-dataset',
 };
 
-// Type for API responses
+// Type for API responses with graceful degradation support
 export interface ApiResponse<T = any> {
   data: T;
   status: number;
   message?: string;
 }
 
+<<<<<<< HEAD
 // Helper function: GET request
 export async function get<T = any>(
   url: string,
@@ -293,6 +299,75 @@ export const apiService = {
   // Health check
   async checkHealth(): Promise<{ status: string }> {
     return get<{ status: string }>(endpoints.health);
+=======
+// Type for degraded responses
+export interface DegradedResponse {
+  status: 'degraded';
+  data: any;
+  source: 'memory' | 'fallback';
+  warning: string;
+}
+
+// Type for chat request
+export interface ChatRequest {
+  message: string;
+  session_id: string;
+  file_url?: string;
+}
+
+// Type for chat response
+export interface ChatResponse {
+  response: string;
+  metadata: {
+    intent?: any;
+    file_path?: string;
+    dataset_id?: string;
+    model_used?: string;
+    num_rows?: number;
+    columns?: string[];
+    degraded?: boolean;
+    warning?: string;
+  };
+  session_id: string;
+}
+
+// Response interceptor to detect and handle degraded responses
+api.interceptors.response.use(
+  (response) => {
+    // Check if response indicates degradation
+    const data = response.data;
+    if (data && typeof data === 'object') {
+      // Check for degraded status in metadata
+      if (data.metadata?.degraded || data.status === 'degraded') {
+        const warning = data.metadata?.warning || data.warning || 'Service is running in degraded mode';
+        toast.warning(warning, {
+          duration: 5000,
+          description: 'Some features may be limited. Data may not persist across sessions.'
+        });
+      }
+    }
+    return response;
+  },
+  (error) => {
+    // Handle errors with retry logic for transient errors
+    if (error.response) {
+      const status = error.response.status;
+      // Retry on 5xx errors (server errors) or 429 (rate limit)
+      if (status >= 500 || status === 429) {
+        // Could implement retry logic here if needed
+        console.warn(`Server error ${status}, consider retrying`);
+      }
+    }
+    return Promise.reject(error);
+  }
+);
+
+// API methods with graceful degradation support
+export const apiService = {
+  async checkHealth() {
+    const response = await api.get<{ status: string; issues?: string[] }>(endpoints.health);
+    return response.data;
+>>>>>>> c7c9f303f6ae11f833f76cd3ea1e3e64e928015d
   },
 
   // Chat endpoints
@@ -400,6 +475,7 @@ export const apiService = {
     return upload(endpoints.multiUpload, formData);
   },
 
+<<<<<<< HEAD
   // Generate endpoint
   async generateData(params: {
     intent_json: string;
@@ -448,3 +524,10 @@ export const apiService = {
 
 // Export default for convenience
 export default apiService;
+=======
+  async sendChatMessage(request: ChatRequest): Promise<ChatResponse> {
+    const response = await api.post<ChatResponse>(endpoints.chat, request);
+    return response.data;
+  },
+};
+>>>>>>> c7c9f303f6ae11f833f76cd3ea1e3e64e928015d

@@ -4,8 +4,6 @@ import { useState, useEffect } from 'react'
 import { motion } from 'framer-motion'
 import { useRouter } from 'next/navigation'
 import { 
-  Search, 
-  Bell, 
   Database, 
   Sparkles, 
   Paperclip, 
@@ -13,16 +11,10 @@ import {
   Box, 
   BarChart3, 
   RefreshCw,
-  Plus,
-  MessageSquare,
-  FileText,
-  TrendingUp,
-  Star,
   ChevronRight
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { useAuth } from '@/components/AuthProvider'
 import ChatWindow from '@/components/dashboard/ChatWindow'
@@ -145,7 +137,18 @@ export default function DashboardPage() {
   if (activeChat || chats.length === 0) {
     return (
       <DashboardLayout>
-        <ChatWindow onDataGenerated={() => {}} onOriginalData={() => {}} />
+        <div className="flex h-full">
+          <div className="flex-1 overflow-hidden">
+            <ChatWindow 
+              onDataGenerated={(data) => {
+                console.log('📊 Dashboard received data:', data)
+              }} 
+              onOriginalData={(data) => {
+                console.log('Original data callback received:', data)
+              }} 
+            />
+          </div>
+        </div>
       </DashboardLayout>
     )
   }
