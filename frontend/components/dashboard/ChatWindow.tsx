@@ -17,6 +17,7 @@ import { useSearchParams } from 'next/navigation'
 import { apiService, ApiError } from '@/lib/api'
 import { useJobPolling } from '@/hooks/useJobPolling'
 import { supabase } from '@/lib/supabase'
+import axios from 'axios'
 
 interface Message {
   id: string
@@ -25,14 +26,11 @@ interface Message {
   data?: any
   timestamp: number
   isEditing?: boolean
-<<<<<<< HEAD
   job_id?: string
   dataset_id?: string
-=======
   intent?: any
   error?: boolean
   showFallbackOption?: boolean
->>>>>>> c7c9f303f6ae11f833f76cd3ea1e3e64e928015d
 }
 
 interface ChatWindowProps {
@@ -51,12 +49,9 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null)
   const [editContent, setEditContent] = useState('')
   const [showFileUpload, setShowFileUpload] = useState(false)
-<<<<<<< HEAD
   const [activeDatasetId, setActiveDatasetId] = useState<string | null>(null)
   const [activeJobId, setActiveJobId] = useState<string | null>(null)
-=======
   const [systemStatus, setSystemStatus] = useState<{status: string, issues: string[]} | null>(null)
->>>>>>> c7c9f303f6ae11f833f76cd3ea1e3e64e928015d
   const messagesEndRef = useRef<HTMLDivElement>(null)
   
   // Use job polling hook
@@ -105,11 +100,7 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
           const welcome: Message = {
             id: 'welcome',
             type: 'assistant',
-<<<<<<< HEAD
             content: 'Hi! 👋 I\'m Datra AI, your synthetic data assistant.\n\nI can help you:\n• Generate privacy-safe synthetic data\n• Upload CSV files and create similar datasets\n• Create data from scratch based on your needs\n\nFeel free to start by saying "hi", asking "what can you do?", or uploading a file! 😊',
-=======
-            content: 'Hi! I\'m your AI synthetic data assistant. I can help you generate privacy-safe synthetic data. 🎲\n\nYou can:\n- Describe what kind of data you need (e.g., "Generate 1000 healthcare records with patient info")\n- Upload a CSV file and ask me to generate similar synthetic data\n- Ask questions about synthetic data generation\n\nWhat would you like to create?',
->>>>>>> c7c9f303f6ae11f833f76cd3ea1e3e64e928015d
             timestamp: Date.now()
           }
           setMessages([welcome])
@@ -120,11 +111,7 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
         setMessages([{
           id: 'welcome',
           type: 'assistant',
-<<<<<<< HEAD
           content: 'Hi! 👋 I\'m Datra AI, your synthetic data assistant.\n\nI can help you:\n• Generate privacy-safe synthetic data\n• Upload CSV files and create similar datasets\n• Create data from scratch based on your needs\n\nFeel free to start by saying "hi", asking "what can you do?", or uploading a file! 😊',
-=======
-          content: 'Hi! I\'m your AI synthetic data assistant. I can help you generate privacy-safe synthetic data. 🎲\n\nYou can:\n- Describe what kind of data you need (e.g., "Generate 1000 healthcare records with patient info")\n- Upload a CSV file and ask me to generate similar synthetic data\n- Ask questions about synthetic data generation\n\nWhat would you like to create?',
->>>>>>> c7c9f303f6ae11f833f76cd3ea1e3e64e928015d
           timestamp: Date.now()
         }])
       }
@@ -247,11 +234,7 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
     setMessages([{
       id: '1',
       type: 'assistant',
-<<<<<<< HEAD
       content: 'Hi! 👋 I\'m Datra AI, your synthetic data assistant.\n\nI can help you:\n• Generate privacy-safe synthetic data\n• Upload CSV files and create similar datasets\n• Create data from scratch based on your needs\n\nFeel free to start by saying "hi", asking "what can you do?", or uploading a file! 😊',
-=======
-      content: 'Hi! I\'m your AI synthetic data assistant. I can help you generate privacy-safe synthetic data. 🎲\n\nYou can:\n- Describe what kind of data you need (e.g., "Generate 1000 healthcare records with patient info")\n- Upload a CSV file and ask me to generate similar synthetic data\n- Ask questions about synthetic data generation\n\nWhat would you like to create?',
->>>>>>> c7c9f303f6ae11f833f76cd3ea1e3e64e928015d
       timestamp: Date.now()
     }])
     setUploadedFile(null)
@@ -324,22 +307,6 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
       content: `📎 Uploaded: ${file.name}`
     })
 
-<<<<<<< HEAD
-=======
-    // Preview for CSV/TSV/TXT only; skip for PDF/others
-    let rows: string[] = []
-    const lowerName = (file.name || '').toLowerCase()
-    const isTextTable = lowerName.endsWith('.csv') || lowerName.endsWith('.tsv') || lowerName.endsWith('.txt')
-    if (isTextTable) {
-      const text = await file.text()
-      const preview = Papa.parse<string[]>(text, { delimiter: ',', newline: '\n', preview: 6, skipEmptyLines: true }).data as unknown as string[][]
-      rows = (preview || []).map((r: string[] | string) => Array.isArray(r) ? r.join(',') : String(r))
-    }
-    
-    // Upload file to Supabase storage if configured
-    let publicUrl: string | null = null
-    let uploadFailed = false
->>>>>>> c7c9f303f6ae11f833f76cd3ea1e3e64e928015d
     try {
       setIsGenerating(true)
       
@@ -348,7 +315,6 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
       if (sessionError || !session?.user) {
         throw new Error('Please sign in to upload files')
       }
-<<<<<<< HEAD
       
       const user = session.user
       
@@ -421,51 +387,6 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
     } finally {
       setIsGenerating(false)
     }
-=======
-    } catch (error) {
-      // Supabase upload failed - will fallback to direct upload
-      uploadFailed = true
-      console.warn('Supabase upload failed, will use direct upload fallback:', error)
-    }
-    
-    // Fallback: If Supabase upload failed, upload directly to backend
-    if (uploadFailed && !publicUrl) {
-      try {
-        const apiBase = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000').replace(/\/$/, '')
-        const cid = await ensureChatId()
-        const formData = new FormData()
-        formData.append('file', file)
-        formData.append('session_id', cid || 'default')
-        
-        const uploadResponse = await axios.post(`${apiBase}/upload`, formData, {
-          headers: { 'Content-Type': 'multipart/form-data' },
-          timeout: 30000
-        })
-        
-        // Direct upload succeeded - store dataset_id for subsequent chat requests
-        if (uploadResponse.data?.dataset_id) {
-          setUploadedDatasetId(uploadResponse.data.dataset_id)
-          console.log('Direct upload successful, dataset_id:', uploadResponse.data.dataset_id)
-          toast.info('File uploaded directly to backend (Supabase Storage unavailable)')
-        }
-      } catch (directUploadError) {
-        console.error('Direct upload also failed:', directUploadError)
-        toast.error('File upload failed. Please try again.')
-      }
-    }
-
-    // Store file URL for use in chat requests
-    if (publicUrl) {
-      setUploadedFileUrl(publicUrl)
-    }
-    
-    await addMessage({
-      id: `${Date.now()}-${Math.random()}`,
-      type: 'assistant',
-      content: `Great! I've received your file "${file.name}".${publicUrl ? '\n\nStored at: ' + publicUrl : ''}${rows.length ? '\n\nPreview:\n' + rows.join('\n') : ''}\n\nHow many synthetic rows would you like me to generate?`,
-      data: publicUrl ? { fileUrl: publicUrl, fileName: file.name } : undefined
-    })
->>>>>>> c7c9f303f6ae11f833f76cd3ea1e3e64e928015d
   }
 
   const extractRequestedRows = (text: string): number | null => {
@@ -926,23 +847,14 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
     const userMessage = inputText.trim()
     if (!userMessage && !uploadedFile) return
 
-<<<<<<< HEAD
     // Add user message first
     if (userMessage) {
-=======
-    // Always send prompts to /chat endpoint for conversational flow
-    const userMessage = inputText.trim() || (uploadedFile ? `Generate synthetic data from the uploaded file: ${uploadedFile.name}` : '')
-    
-    if (userMessage) {
-      // Add user message to chat
->>>>>>> c7c9f303f6ae11f833f76cd3ea1e3e64e928015d
       await addMessage({
         id: `${Date.now()}-${Math.random()}`,
         type: 'user',
         content: userMessage
       })
       setInputText('')
-<<<<<<< HEAD
     }
 
     // Always use /chat endpoint for chat-first pipeline
@@ -1048,11 +960,6 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
       }
     } finally {
       setIsGenerating(false)
-=======
-      
-      // Route to chat endpoint (which will handle all scenarios)
-      await handleChatRequest(userMessage)
->>>>>>> c7c9f303f6ae11f833f76cd3ea1e3e64e928015d
     }
   }
 
@@ -1069,27 +976,24 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
     const startTime = Date.now()
 
     try {
-<<<<<<< HEAD
-      // Check if backend is reachable
-      console.log('Attempting to connect to backend')
-=======
       const apiBase = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000').replace(/\/$/, '')
       console.log('Attempting to connect to backend:', apiBase)
->>>>>>> c7c9f303f6ae11f833f76cd3ea1e3e64e928015d
 
       // Check health first
       let healthStatus = 'unknown'
       try {
-<<<<<<< HEAD
         await apiService.checkHealth()
-=======
-        const healthResponse = await axios.get(`${apiBase}/chat/health`, { timeout: 10000 })
-        healthStatus = healthResponse.data.status || 'unknown'
-        if (healthStatus === 'degraded') {
-          const issues = healthResponse.data.issues || []
-          toast.warning(`System status: degraded. Issues: ${issues.join(', ')}`)
+        // Also check health endpoint for status details
+        try {
+          const healthResponse = await axios.get(`${apiBase}/chat/health`, { timeout: 10000 })
+          healthStatus = healthResponse.data.status || 'unknown'
+          if (healthStatus === 'degraded') {
+            const issues = healthResponse.data.issues || []
+            toast.warning(`System status: degraded. Issues: ${issues.join(', ')}`)
+          }
+        } catch (_) {
+          // Ignore if health endpoint doesn't exist
         }
->>>>>>> c7c9f303f6ae11f833f76cd3ea1e3e64e928015d
       } catch (healthErr: any) {
         console.log('Chat health check failed:', healthErr.message)
         toast.error('Backend chat service unavailable. Please check server status.')
@@ -1181,99 +1085,12 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
         requestBody.dataset_id = uploadedDatasetId
       }
       
-<<<<<<< HEAD
-      // Call LangChain agent /chat endpoint using apiService
-      const agentResponse = await apiService.sendChatMessage(
-        userMessage,
-        cid || 'default'
-      )
-      const processingTime = Date.now() - startTime
-      
-      // Agent response contains: { response: string, metadata: {...}, session_id: string }
-      const assistantMessage = agentResponse.response || 'Generation complete!'
-      const metadata = agentResponse.metadata || {}
-      
-      // Check if agent returned data directly in metadata
-      let attachedData: any | null = null
-      
-      if (metadata.data && Array.isArray(metadata.data)) {
-        // Agent returned data directly - format it properly
-        attachedData = {
-          data: metadata.data,
-          metadata: {
-            rows_generated: metadata.num_rows || metadata.data.length,
-            columns: metadata.columns || (metadata.data[0] ? Object.keys(metadata.data[0]) : []),
-            column_names: metadata.columns || (metadata.data[0] ? Object.keys(metadata.data[0]) : []),
-            model_used: metadata.model_used || 'SDV'
-          }
-        }
-        onDataGenerated(attachedData)
-        toast.success(`Synthetic data generated: ${metadata.data.length} rows`)
-      } else if (metadata.file_path) {
-        // Agent generated file but didn't return data - try to fetch it
-        toast.success('Synthetic data generated by AI agent!')
-        
-        // Attempt to attach concrete data for download by invoking SDV /generate when needed
-        try {
-          // Prefer the explicit numRows passed to handleGenerate; fall back to rows mentioned in assistant text
-          const inferredRows = extractRequestedRows(assistantMessage) || numRows
-          if ((uploadedFile || inferredRows) && !metadata.data) {
-            // If we have a file, upload it first and then generate
-            if (uploadedFile) {
-              const uploadResult = await apiService.uploadDataset(uploadedFile)
-              const datasetId = uploadResult?.dataset?.id || uploadResult?.id
-              
-              if (datasetId) {
-                const intentJson = JSON.stringify({
-                  num_rows: inferredRows,
-                  model_preference: 'gaussian_copula'
-                })
-                const genResult = await apiService.generateData({
-                  intent_json: intentJson,
-                  dataset_id: datasetId
-                })
-                
-                // Poll for job completion
-                if (genResult?.job_id) {
-                  const jobResult = await apiService.pollJobStatus(genResult.job_id, {
-                    interval: 2000,
-                    maxAttempts: 150,
-                    onProgress: (status) => {
-                      console.log('Job progress:', status)
-                    }
-                  })
-                  
-                  if (jobResult?.job?.result_url) {
-                    // Fetch the result data
-                    const response = await fetch(jobResult.job.result_url)
-                    const csvText = await response.text()
-                    const parsed = Papa.parse(csvText, { header: true, skipEmptyLines: true })
-                    attachedData = {
-                      data: parsed.data,
-                      metadata: {
-                        rows_generated: parsed.data.length,
-                        columns: parsed.meta?.fields || [],
-                        model_used: jobResult.job.model_used || 'SDV'
-                      }
-                    }
-                    onDataGenerated(attachedData)
-                  }
-                }
-              }
-            }
-          }
-        } catch (err: any) {
-          console.warn('Failed to fetch generated data:', err)
-          // Non-fatal: chat response still returned; user can retry SDV generation
-        }
-      }
-=======
       const response = await axios.post(
           `${apiBase}/chat`,
           requestBody,
           {
             timeout: 180000, // 3 minutes for LLM + SDV processing
-            signal: abortControllerRef.current.signal,
+            signal: abortControllerRef.current?.signal,
             withCredentials: false
           }
         )
@@ -1295,7 +1112,6 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
       
       // Check if data was generated (has file_path or dataset_id in metadata)
       const hasGeneratedData = metadata.file_path || metadata.dataset_id
->>>>>>> c7c9f303f6ae11f833f76cd3ea1e3e64e928015d
       
       // Parse original data only for CSV/TSV/TXT if file was uploaded
       if (uploadedFile) {
@@ -1310,12 +1126,13 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
         }
       }
 
-<<<<<<< HEAD
       // Save project to Supabase (database + optional storage)
       // Only save if user is authenticated and Supabase is configured
       try {
         const { isSupabaseConfigured } = await import('@/lib/supabase')
         if (isSupabaseConfigured && uploadedFile && user) {
+          // Extract numRows from metadata or use default
+          const numRows = metadata.rows_generated || metadata.num_rows || 0
           const project = await createProject({
             name: uploadedFile.name.replace(/\.\w+$/, ''),
             description: `AI-generated synthetic data`,
@@ -1328,88 +1145,14 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
             project_id: project.id,
             rows_generated: numRows,
             processing_time_ms: processingTime
-=======
-      // If agent generated data, fetch and display it
-      let dataPackage: any = null
-      if (hasGeneratedData) {
-        console.log('🎉 Data generated! Metadata:', metadata)
-        console.log('🔍 File path from metadata:', metadata.file_path)
-        console.log('🔍 Dataset ID from metadata:', metadata.dataset_id)
-        toast.success('Synthetic data generated by AI agent!')
-        
-        // Fetch the generated CSV data to display
-        try {
-          const fileUrl = metadata.file_path
-          console.log('📂 File URL:', fileUrl)
-          if (fileUrl) {
-            // Convert relative path to full URL
-            const fullUrl = fileUrl.startsWith('http') ? fileUrl : `${apiBase}${fileUrl.startsWith('/') ? '' : '/'}${fileUrl}`
-            console.log('🌐 Fetching generated data from:', fullUrl)
-            
-            const csvResponse = await axios.get(fullUrl, { 
-              responseType: 'text',
-              timeout: 10000 
-            })
-            const csvText = csvResponse.data
-            console.log('📥 CSV Response length:', csvText.length, 'characters')
-            
-            // Parse CSV
-            const parsed = Papa.parse(csvText, { header: true, skipEmptyLines: true })
-            const generatedRows = (parsed.data as any[]) || []
-            
-            console.log(`✅ Loaded ${generatedRows.length} generated rows with ${generatedRows[0] ? Object.keys(generatedRows[0]).length : 0} columns`)
-            console.log('📊 First row sample:', generatedRows[0])
-            console.log('📊 Column names:', generatedRows[0] ? Object.keys(generatedRows[0]) : [])
-            
-            // Create data package with actual CSV rows
-            dataPackage = {
-              data: generatedRows,
-              metadata: {
-                rows_generated: generatedRows.length,
-                columns: generatedRows[0] ? Object.keys(generatedRows[0]) : [],
-                file_path: fileUrl,
-                dataset_id: metadata.dataset_id,
-                model_used: metadata.model_used
-              }
-            }
-            console.log('📦 dataPackage created:', { 
-              hasData: !!dataPackage, 
-              rowCount: dataPackage.data.length,
-              columnCount: dataPackage.data[0] ? Object.keys(dataPackage.data[0]).length : 0
-            })
-            console.log('📦 Full dataPackage structure:', JSON.stringify({
-              dataLength: dataPackage.data.length,
-              metadataKeys: Object.keys(dataPackage.metadata)
-            }))
-            onDataGenerated(dataPackage)
-            
-            // Also show a more prominent success message
-            toast.success(`✅ ${generatedRows.length} rows generated successfully!`, {
-              duration: 5000
-            })
-          } else {
-            console.error('❌ No file_path in metadata!')
-          }
-        } catch (fetchErr: any) {
-          console.error('❌ Failed to fetch generated data:', fetchErr)
-          console.error('❌ Error details:', {
-            status: fetchErr.response?.status,
-            statusText: fetchErr.response?.statusText,
-            data: fetchErr.response?.data,
-            message: fetchErr.message
->>>>>>> c7c9f303f6ae11f833f76cd3ea1e3e64e928015d
           })
-          toast.error('Data was generated but could not be loaded for preview')
         }
-<<<<<<< HEAD
       } catch (dbError: any) {
         const message = dbError?.message || 'Failed to save project metadata'
         // Only show error if it's not an authentication error
         if (!message.includes('Not authenticated')) {
           toast.error(message)
         }
-=======
->>>>>>> c7c9f303f6ae11f833f76cd3ea1e3e64e928015d
       }
 
       console.log('🎯 About to set message with dataPackage:', { 
@@ -1448,17 +1191,24 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
       toast.success('AI agent responded!')
       
     } catch (error: any) {
-<<<<<<< HEAD
       // Fallback to /generate when chat is unavailable or fails
+      if (error.name === 'AbortError') {
+        setMessages(prev => prev.filter(msg => msg.id !== loadingMsgId))
+        return
+      }
+      
       try {
         if (uploadedFile) {
+          // Extract numRows from user message or use default
+          const requestedRows = extractRequestedRows(userMessage) || 100
+          
           // Upload file first, then generate
           const uploadResult = await apiService.uploadDataset(uploadedFile)
           const datasetId = uploadResult?.dataset?.id || uploadResult?.id
           
           if (datasetId) {
             const intentJson = JSON.stringify({
-              num_rows: numRows,
+              num_rows: requestedRows,
               model_preference: 'gaussian_copula'
             })
             const genResult = await apiService.generateData({
@@ -1498,7 +1248,7 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
                   msg.id === loadingMsgId 
                     ? {
                         ...msg,
-                        content: `✅ Generated ${synthetic?.metadata?.rows_generated ?? numRows} rows using SDV.`,
+                        content: `✅ Generated ${synthetic?.metadata?.rows_generated ?? requestedRows} rows using SDV.`,
                         data: synthetic
                       }
                     : msg
@@ -1508,7 +1258,7 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
                 await addMessage({
                   id: `${Date.now()}-${Math.random()}`,
                   type: 'assistant',
-                  content: `Here is your generated dataset (${synthetic?.metadata?.rows_generated ?? numRows} rows). You can preview a few rows below or download the full CSV.`,
+                  content: `Here is your generated dataset (${synthetic?.metadata?.rows_generated ?? requestedRows} rows). You can preview a few rows below or download the full CSV.`,
                   data: synthetic
                 })
                 toast.success('Generated data using SDV fallback')
@@ -1537,11 +1287,6 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
             : msg
         ))
         toast.error(errorMessage)
-=======
-      if (error.name === 'AbortError') {
-        setMessages(prev => prev.filter(msg => msg.id !== loadingMsgId))
-        return
->>>>>>> c7c9f303f6ae11f833f76cd3ea1e3e64e928015d
       }
       
       let errorMessage = 'Failed to process your message'
@@ -1754,18 +1499,6 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
         </div>
       ) : (
         <>
-<<<<<<< HEAD
-          <div className="flex-1 overflow-y-auto" onDragOver={(e) => { e.preventDefault() }} onDrop={(e) => { 
-            e.preventDefault(); 
-            const f = e.dataTransfer.files?.[0]; 
-            if (f && f instanceof File) {
-              handleFileUpload(f);
-            } else if (f) {
-              console.error('Drag and drop error: Not a File instance', f);
-              toast.error('Invalid file selection');
-            }
-          }}>
-=======
           {/* System Status Indicator */}
           {systemStatus && systemStatus.status !== 'ok' && (
             <div className="border-b border-slate-200 dark:border-slate-800 bg-yellow-50 dark:bg-yellow-900/20 px-4 py-2">
@@ -1786,8 +1519,16 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
               </div>
             </div>
           )}
-          <div className="flex-1 overflow-y-auto" onDragOver={(e) => { e.preventDefault() }} onDrop={(e) => { e.preventDefault(); const f = e.dataTransfer.files?.[0]; if (f) handleFileUpload(f) }}>
->>>>>>> c7c9f303f6ae11f833f76cd3ea1e3e64e928015d
+          <div className="flex-1 overflow-y-auto" onDragOver={(e) => { e.preventDefault() }} onDrop={(e) => { 
+            e.preventDefault(); 
+            const f = e.dataTransfer.files?.[0]; 
+            if (f && f instanceof File) {
+              handleFileUpload(f);
+            } else if (f) {
+              console.error('Drag and drop error: Not a File instance', f);
+              toast.error('Invalid file selection');
+            }
+          }}>
             <div className="max-w-3xl mx-auto px-4 py-6 space-y-6">
               <AnimatePresence>
                 {messages.map((msg) => (
@@ -1818,30 +1559,8 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
                             ) : (
                               <>
                                 <p className="whitespace-pre-wrap">{msg.content}</p>
-<<<<<<< HEAD
-                                {(msg.data?.synthetic_csv || msg.data?.download_url || msg.data?.data) && (
-                                  <div className="mt-4">
-                                    {msg.data?.data && (
-                                      <DataTable data={msg.data.data?.slice(0, 5) || []} />
-                                    )}
-                                    <Button onClick={() => downloadCSV(msg.data)} className="mt-4 rounded-full" size="sm">
-                                      <Download className="w-4 h-4 mr-2" />
-                                      Download CSV
-=======
-                                {msg.type === 'assistant' && (() => {
-                                  console.log('🔍 Checking assistant message for data display:', {
-                                    msgId: msg.id,
-                                    hasData: !!msg.data,
-                                    dataKeys: msg.data ? Object.keys(msg.data) : [],
-                                    hasDataData: !!msg.data?.data,
-                                    dataDataLength: msg.data?.data?.length,
-                                    firstCheck: !!(msg.data && msg.data.data)
-                                  })
-                                  return null
-                                })()}
                                 {msg.data && msg.data.data && (
                                   <div className="mt-4 space-y-4">
-                                    {console.log('✅ RENDERING DATA TABLE with rows:', msg.data.data.length)}
                                     <div className="bg-slate-50 dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-700">
                                       <div className="flex items-center justify-between mb-3">
                                         <div>
@@ -1859,6 +1578,15 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
                                         <DataTable data={msg.data.data || []} />
                                       </div>
                                     </div>
+                                  </div>
+                                )}
+                                {/* Show download button for synthetic_csv or download_url */}
+                                {(msg.data?.synthetic_csv || msg.data?.download_url) && !msg.data?.data && (
+                                  <div className="mt-4">
+                                    <Button onClick={() => downloadCSV(msg.data)} className="rounded-full" size="sm">
+                                      <Download className="w-4 h-4 mr-2" />
+                                      Download CSV
+                                    </Button>
                                   </div>
                                 )}
                                 {/* Show "Generate dataset" button when agent suggests generation is ready */}
@@ -1891,7 +1619,6 @@ export default function ChatWindow({ onDataGenerated, onOriginalData }: ChatWind
                                       size="sm"
                                     >
                                       Run SDV Directly (Fallback)
->>>>>>> c7c9f303f6ae11f833f76cd3ea1e3e64e928015d
                                     </Button>
                                   </div>
                                 )}
