@@ -2,11 +2,9 @@ import { AuthProvider } from '@/components/AuthProvider'
 import BackendStatus from '@/components/BackendStatus'
 import ServiceWorkerUnregister from '@/components/ServiceWorkerUnregister'
 import type { Metadata } from 'next'
-import { Inter } from 'next/font/google'
+import { GeistSans } from 'geist/font/sans'
 import { Toaster } from 'sonner'
 import './globals.css'
-
-const inter = Inter({ subsets: ['latin'] })
 
 export const metadata: Metadata = {
   title: 'Datra - AI-Powered Synthetic Data Generation',
@@ -20,7 +18,7 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en" className="dark" suppressHydrationWarning>
-      <body className={inter.className}>
+      <body className={GeistSans.className}>
         <ServiceWorkerUnregister />
         <AuthProvider>
           {children}

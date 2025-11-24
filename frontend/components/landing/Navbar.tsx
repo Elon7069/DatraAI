@@ -3,9 +3,8 @@
 import { useState, useEffect } from 'react'
 import Link from 'next/link'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Database, Menu, X } from 'lucide-react'
-import { Button } from '@/components/ui/button'
-import ThemeToggle from '@/components/ThemeToggle'
+import { Menu, X } from 'lucide-react'
+import { Button as YCButton } from '@/components/yc/Button'
 import { useAuth } from '@/components/AuthProvider'
 import AuthModal from '@/components/AuthModal'
 
@@ -27,7 +26,7 @@ export default function Navbar() {
   const navLinks = [
     { href: '#features', label: 'Features' },
     { href: '#pricing', label: 'Pricing' },
-    { href: '/docs', label: 'Docs' },
+    { href: '/dashboard/docs', label: 'Docs' },
     { href: '#faq', label: 'FAQ' },
   ]
 
@@ -37,19 +36,16 @@ export default function Navbar() {
       animate={{ y: 0 }}
       className={`fixed top-0 left-0 right-0 z-50 transition-all duration-300 ${
         isScrolled
-          ? 'bg-background/80 backdrop-blur-lg border-b border-border shadow-lg'
+          ? 'bg-black/80 backdrop-blur-xl border-b border-[#1A1A1A]'
           : 'bg-transparent'
       }`}
     >
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+      <div className="max-w-7xl mx-auto px-6">
         <div className="flex items-center justify-between h-16">
           {/* Logo */}
-          <Link href="/" className="flex items-center gap-2 group">
-            <div className="w-9 h-9 rounded-xl bg-gradient-syntra flex items-center justify-center group-hover:scale-110 transition-transform">
-              <Database className="w-5 h-5 text-white" />
-            </div>
-            <span className="text-xl font-bold gradient-text hidden sm:inline">
-              Datra
+          <Link href="/" className="flex items-center group">
+            <span className="text-2xl font-normal text-white tracking-tight hover:opacity-80 transition-opacity">
+              datra
             </span>
           </Link>
 
@@ -59,7 +55,7 @@ export default function Navbar() {
               <Link
                 key={link.href}
                 href={link.href}
-                className="text-sm font-medium text-muted-foreground hover:text-foreground transition-colors"
+                className="text-sm font-medium text-[#999999] hover:text-white transition-colors"
               >
                 {link.label}
               </Link>
@@ -68,43 +64,39 @@ export default function Navbar() {
 
           {/* Right Side Actions */}
           <div className="flex items-center gap-3">
-            <ThemeToggle />
-            
             {user ? (
               <Link href="/dashboard">
-                <Button size="sm" className="bg-gradient-syntra hover:bg-gradient-syntra-hover rounded-full px-6">
+                <YCButton variant="primary" size="sm">
                   Dashboard
-                </Button>
+                </YCButton>
               </Link>
             ) : (
               <>
-                <Button 
+                <YCButton 
                   variant="ghost" 
                   size="sm" 
-                  className="hidden sm:inline-block"
+                  className="hidden sm:inline-flex"
                   onClick={() => { setAuthMode('signin'); setAuthOpen(true) }}
                 >
                   Login
-                </Button>
-                <Button 
+                </YCButton>
+                <YCButton 
+                  variant="primary"
                   size="sm" 
-                  className="bg-gradient-syntra hover:bg-gradient-syntra-hover rounded-full px-6 glow-syntra"
                   onClick={() => { setAuthMode('signup'); setAuthOpen(true) }}
                 >
                   Sign Up
-                </Button>
+                </YCButton>
               </>
             )}
 
             {/* Mobile Menu Button */}
-            <Button
-              variant="ghost"
-              size="sm"
-              className="md:hidden p-2"
+            <button
+              className="md:hidden p-2 text-[#999999] hover:text-white"
               onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
             >
               {isMobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
-            </Button>
+            </button>
           </div>
         </div>
       </div>
@@ -116,44 +108,48 @@ export default function Navbar() {
             initial={{ opacity: 0, height: 0 }}
             animate={{ opacity: 1, height: 'auto' }}
             exit={{ opacity: 0, height: 0 }}
-            className="md:hidden border-t border-border bg-background/95 backdrop-blur-lg"
+            className="md:hidden border-t border-[#1A1A1A] bg-black/95 backdrop-blur-lg"
           >
-            <div className="px-4 py-6 space-y-4">
+            <div className="px-6 py-6 space-y-4">
               {navLinks.map((link) => (
                 <Link
                   key={link.href}
                   href={link.href}
                   onClick={() => setIsMobileMenuOpen(false)}
-                  className="block text-sm font-medium text-muted-foreground hover:text-foreground transition-colors"
+                  className="block text-sm font-medium text-[#999999] hover:text-white transition-colors"
                 >
                   {link.label}
                 </Link>
               ))}
               {!user && (
-                <>
-                  <Button 
+                <div className="pt-4 space-y-3 border-t border-[#1A1A1A]">
+                  <YCButton 
                     variant="ghost" 
                     size="sm" 
-                    className="w-full justify-start"
+                    className="w-full"
                     onClick={() => { setAuthMode('signin'); setAuthOpen(true); setIsMobileMenuOpen(false) }}
                   >
                     Login
-                  </Button>
-                  <Button 
+                  </YCButton>
+                  <YCButton 
+                    variant="primary"
                     size="sm" 
-                    className="w-full justify-start bg-gradient-syntra hover:bg-gradient-syntra-hover"
+                    className="w-full"
                     onClick={() => { setAuthMode('signup'); setAuthOpen(true); setIsMobileMenuOpen(false) }}
                   >
                     Sign Up
-                  </Button>
-                </>
+                  </YCButton>
+                </div>
               )}
             </div>
           </motion.div>
         )}
       </AnimatePresence>
+
       {/* Auth Modal */}
       <AuthModal isOpen={authOpen} onCloseAction={() => setAuthOpen(false)} mode={authMode} />
     </motion.nav>
   )
 }
+
+

@@ -72,35 +72,6 @@
   }
 }
 
-/* Custom gradient animations */
-@keyframes gradient-x {
-  0%, 100% {
-    background-position: 0% 50%;
-  }
-  50% {
-    background-position: 100% 50%;
-  }
-}
-
-@keyframes gradient-y {
-  0%, 100% {
-    background-position: 50% 0%;
-  }
-  50% {
-    background-position: 50% 100%;
-  }
-}
-
-.animate-gradient-x {
-  animation: gradient-x 15s ease infinite;
-  background-size: 200% 200%;
-}
-
-.animate-gradient-y {
-  animation: gradient-y 15s ease infinite;
-  background-size: 200% 200%;
-}
-
 /* Glassmorphism effect */
 .glass {
   background: rgba(255, 255, 255, 0.05);
@@ -112,11 +83,6 @@
 .dark .glass {
   background: rgba(0, 0, 0, 0.3);
   border: 1px solid rgba(255, 255, 255, 0.1);
-}
-
-/* Gradient text */
-.gradient-text {
-  @apply bg-gradient-syntra bg-clip-text text-transparent;
 }
 
 /* Glow effect */
@@ -175,6 +141,22 @@
 .dark .hover-lift:hover {
   box-shadow: 0 12px 24px rgba(0, 0, 0, 0.4);
 }
+
+/* Scale AI utility classes */
+.gradient-text-logo {
+  background: linear-gradient(135deg, #0EA5E9 0%, #14B8A6 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+
+.scale-bg-primary { background: #000000; }
+.scale-bg-elevated { background: #0A0A0A; }
+.scale-border { border-color: #1A1A1A; }
+.scale-text-primary { color: #FFFFFF; }
+.scale-text-secondary { color: #999999; }
+.scale-text-tertiary { color: #666666; }
+.scale-accent { color: #00D4FF; }
 
 /* Reduced motion support */
 @media (prefers-reduced-motion: reduce) {

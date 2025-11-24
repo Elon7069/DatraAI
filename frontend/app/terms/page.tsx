@@ -3,8 +3,8 @@
 import { motion } from 'framer-motion'
 import Link from 'next/link'
 import { FileText, ArrowLeft } from 'lucide-react'
-import Navbar from '@/components/Navbar'
-import Footer from '@/components/Footer'
+import Navbar from '@/components/landing/Navbar'
+import Footer from '@/components/landing/Footer'
 
 export default function TermsPage() {
   const sections = [
@@ -83,7 +83,7 @@ export default function TermsPage() {
   ]
 
   return (
-    <div className="min-h-screen bg-gradient-to-b from-slate-950 via-slate-900 to-slate-950">
+    <div className="min-h-screen bg-[#000000]">
       <Navbar />
       
       <section className="relative px-6 pt-32 pb-20">
@@ -92,7 +92,7 @@ export default function TermsPage() {
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
           >
-            <Link href="/" className="inline-flex items-center gap-2 text-sm text-slate-400 hover:text-syntra-blue mb-8 transition-colors">
+            <Link href="/" className="inline-flex items-center gap-2 text-sm text-[#999999] hover:text-white mb-8 transition-colors">
               <ArrowLeft className="w-4 h-4" />
               Back to Home
             </Link>
@@ -102,13 +102,13 @@ export default function TermsPage() {
                 <FileText className="w-6 h-6 text-white" />
               </div>
               <div>
-                <h1 className="text-4xl font-bold gradient-text">Terms of Service</h1>
-                <p className="text-slate-400">Last updated: {new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })}</p>
+                <h1 className="text-4xl font-bold text-white">Terms of Service</h1>
+                <p className="text-[#999999]">Last updated: {new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })}</p>
               </div>
             </div>
 
             <div className="prose prose-invert max-w-none">
-              <p className="text-lg text-slate-300 mb-8">
+              <p className="text-lg text-[#A1A1A1] mb-8">
                 Please read these Terms of Service carefully before using the Datra platform. By accessing or using our service, you agree to be bound by these terms.
               </p>
 
@@ -120,21 +120,21 @@ export default function TermsPage() {
                     whileInView={{ opacity: 1, y: 0 }}
                     viewport={{ once: true }}
                     transition={{ delay: index * 0.05 }}
-                    className="p-6 rounded-xl bg-slate-900 border border-slate-800"
+                    className="p-6 rounded-xl bg-[#0A0A0A] border border-[#1A1A1A]"
                   >
                     <h2 className="text-xl font-bold text-white mb-3">{section.title}</h2>
-                    <p className="text-slate-400 leading-relaxed">{section.content}</p>
+                    <p className="text-[#A1A1A1] leading-relaxed">{section.content}</p>
                   </motion.div>
                 ))}
               </div>
 
-              <div className="mt-12 p-6 rounded-xl bg-gradient-to-br from-syntra-blue/10 to-syntra-teal/10 border border-syntra-blue/30">
+              <div className="mt-12 p-6 rounded-xl bg-[#0A0A0A] border border-[#1A1A1A]">
                 <h2 className="text-xl font-bold text-white mb-3">Questions About Terms?</h2>
-                <p className="text-slate-400 mb-4">
+                <p className="text-[#A1A1A1] mb-4">
                   If you have any questions about these Terms of Service, please contact us:
                 </p>
-                <ul className="space-y-2 text-slate-400">
-                  <li>Email: <a href="mailto:legal@syntra.ai" className="text-syntra-blue hover:text-syntra-teal">legal@syntra.ai</a></li>
+                <ul className="space-y-2 text-[#A1A1A1]">
+                  <li>Email: <a href="mailto:legal@datra.ai" className="text-[white] hover:text-[white]">legal@datra.ai</a></li>
                   <li>Address: Datra Inc., 123 AI Street, San Francisco, CA 94102</li>
                 </ul>
               </div>
