@@ -148,8 +148,10 @@ export const Lid = ({
             <iframe
               src={convertToEmbedUrl(src)}
               className="w-full h-full"
-              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+              frameBorder="0"
+              allow="autoplay; fullscreen; picture-in-picture"
               allowFullScreen
+              referrerPolicy="strict-origin-when-cross-origin"
             />
           ) : src ? (
             <img
@@ -647,21 +649,32 @@ const isYouTubeUrl = (url: string): boolean => {
 const convertToEmbedUrl = (url: string): string => {
   let videoId = ""
 
-  // Handle youtu.be format
   if (url.includes("youtu.be/")) {
     videoId = url.split("youtu.be/")[1].split("?")[0]
-  }
-  // Handle youtube.com/watch?v= format
-  else if (url.includes("youtube.com/watch")) {
+  } else if (url.includes("youtube.com/watch")) {
     const urlParams = new URLSearchParams(url.split("?")[1])
     videoId = urlParams.get("v") || ""
-  }
-  // Handle youtube.com/embed/ format (already embedded)
-  else if (url.includes("youtube.com/embed/")) {
-    return url
+  } else if (url.includes("youtube.com/embed/")) {
+    videoId = url.split("youtube.com/embed/")[1].split("?")[0]
   }
 
-  return `https://www.youtube.com/embed/${videoId}?autoplay=0&rel=0`
+  const params = new URLSearchParams({
+    autoplay: "1",
+    mute: "1",
+    controls: "0",
+    rel: "0",
+    modestbranding: "1",
+    playsinline: "1",
+    loop: "1",
+    playlist: videoId,
+    disablekb: "1",
+    fs: "0",
+    iv_load_policy: "3",
+    cc_load_policy: "0",
+    showinfo: "0",
+  })
+
+  return `https://www.youtube-nocookie.com/embed/${videoId}?${params.toString()}`
 }
 
 // Icon components (using simple SVGs)
