@@ -6,8 +6,18 @@ import { Toaster } from 'sonner'
 import './globals.css'
 
 export const metadata: Metadata = {
-  title: 'Datra - AI-Powered Synthetic Data Generation',
+  title: 'DatraAI - AI-Powered Synthetic Data Generation',
   description: 'Generate privacy-safe synthetic data in seconds with advanced AI models. Perfect for testing, analytics, and privacy compliance.',
+  icons: {
+    icon: '/logo.png',
+    shortcut: '/logo.png',
+    apple: '/logo.png',
+  },
+  openGraph: {
+    title: 'DatraAI - AI-Powered Synthetic Data Generation',
+    description: 'Generate privacy-safe synthetic data in seconds with advanced AI models.',
+    images: ['/logo.png'],
+  },
 }
 
 export default function RootLayout({
