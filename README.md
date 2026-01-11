@@ -1,211 +1,128 @@
-# SynthGen - AI-Powered Synthetic Data Platform
+# DatraAI (SynthGen)
 
-A premium SaaS platform for generating privacy-safe synthetic data using SDV (Synthetic Data Vault).
+A SaaS platform for generating privacy-safe synthetic data using SDV (Synthetic Data Vault) with an AI-powered chat interface.
 
 ## 🚀 Features
 
-- **Upload CSV datasets** via drag-and-drop interface
-- **AI-powered synthetic data generation** using GaussianCopulaSynthesizer
-- **Real-time chat interface** with typing indicators
-- **Data visualization** and comparison tools
-- **Supabase authentication** for secure user management
-- **API key management** for programmatic access
-- **Download synthetic data** as CSV
-- **Dark/Light mode** support
-- **Responsive design** for mobile and desktop
+- **AI-Powered Chat Interface** - Conversational interface for generating synthetic data
+- **SDV Integration** - Uses CTGAN and GaussianCopula models for high-quality synthetic data
+- **Privacy-Safe** - Generate realistic data without exposing sensitive information
+- **Multiple File Formats** - Support for CSV and Excel uploads
+- **Real-time Job Tracking** - Monitor generation progress with live updates
 
-## 🛠 Tech Stack
+## 🏗️ Architecture
 
-### Frontend
-- **Next.js 15** (App Router)
-- **TypeScript**
-- **TailwindCSS** for styling
-- **shadcn/ui** components
-- **Framer Motion** for animations
-- **Lucide React** icons
-- **Recharts** for data visualization
-- **Supabase** for authentication and storage
+```
+├── backend/          # FastAPI server
+│   ├── core/         # Core utilities (Supabase, Mistral AI)
+│   ├── routes/       # API endpoints
+│   └── services/     # Business logic (SDV, file handling)
+│
+├── frontend/         # Next.js 15 (App Router)
+│   ├── app/          # Pages and API routes
+│   ├── components/   # React components
+│   ├── hooks/        # Custom React hooks
+│   └── lib/          # Utilities and API client
+```
+
+## 🛠️ Tech Stack
 
 ### Backend
-- **FastAPI** (Python)
-- **SDV** (Synthetic Data Vault)
-- **Pandas** for data processing
-- **Streamlit** (optional development UI)
+- **FastAPI** - Modern Python web framework
+- **SDV** - Synthetic Data Vault for data generation
+- **Supabase** - Authentication, database, and storage
+- **Mistral AI** - LLM for chat interface
 
-## 📁 Project Structure
+### Frontend
+- **Next.js 15** - React framework with App Router
+- **TypeScript** - Type-safe JavaScript
+- **TailwindCSS** - Utility-first CSS
+- **shadcn/ui** - UI component library
 
-```
-sdv/
-├── frontend/           # Next.js frontend application
-│   ├── app/           # App router pages
-│   │   ├── page.tsx   # Landing page
-│   │   ├── dashboard/ # Dashboard pages
-│   │   └── api/       # API management pages
-│   ├── components/    # Reusable React components
-│   │   ├── ui/        # shadcn/ui components
-│   │   └── dashboard/ # Dashboard-specific components
-│   └── lib/           # Utility functions
-│
-└── backend/           # FastAPI backend + SDV model
-    ├── app.py         # Streamlit UI (optional)
-    └── api/           # FastAPI endpoints
-```
-
-## 🚀 Getting Started
+## 📦 Installation
 
 ### Prerequisites
-
-- Node.js 18+ and npm/yarn
-- Python 3.10+
-- Supabase account (for auth)
-
-### Frontend Setup
-
-1. Navigate to the frontend directory:
-```bash
-cd frontend
-```
-
-2. Install dependencies:
-```bash
-npm install
-# or
-yarn install
-```
-
-3. Create `.env.local` file:
-```env
-NEXT_PUBLIC_SUPABASE_URL=your_supabase_url
-NEXT_PUBLIC_SUPABASE_ANON_KEY=your_supabase_anon_key
-NEXT_PUBLIC_API_URL=http://localhost:8000
-```
-
-4. Run the development server:
-```bash
-npm run dev
-# or
-yarn dev
-```
-
-5. Open [http://localhost:3000](http://localhost:3000)
+- Python 3.9+
+- Node.js 18+
+- Supabase account
+- Mistral AI API key
 
 ### Backend Setup
 
-1. Navigate to the backend directory:
 ```bash
 cd backend
-```
 
-2. Create and activate virtual environment:
-```bash
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1  # Windows PowerShell
-# or
-source .venv/bin/activate      # Linux/Mac
-```
+# Create virtual environment
+python -m venv venv
+.\venv\Scripts\activate  # Windows
+# source venv/bin/activate  # macOS/Linux
 
-3. Install dependencies:
-```bash
+# Install dependencies
 pip install -r requirements.txt
+
+# Configure environment
+cp .env.example .env
+# Edit .env with your credentials
+
+# Run server
+uvicorn main:app --reload --host 0.0.0.0 --port 8000
 ```
 
-4. Run the FastAPI server:
-```bash
-uvicorn main:app --reload --port 8000
-```
+### Frontend Setup
 
-5. API will be available at [http://localhost:8000](http://localhost:8000)
-
-## 📡 API Endpoints
-
-### POST /generate
-Generate synthetic data from uploaded CSV
-
-**Request:**
-- `file`: CSV file (multipart/form-data)
-- `num_rows`: Number of synthetic rows to generate
-
-**Response:**
-```json
-{
-  "data": [
-    { "column1": "value1", "column2": "value2" },
-    ...
-  ],
-  "metadata": {
-    "rows_generated": 100,
-    "columns": 5
-  }
-}
-```
-
-## 🎨 Features Breakdown
-
-### Landing Page
-- Hero section with gradient animations
-- "How It Works" section
-- Industry use cases
-- Pricing tiers
-- Responsive navbar
-
-### Dashboard
-- **Left Sidebar**: Navigation (New Generation, Projects, API Keys, Settings)
-- **Chat Window**: Upload files and generate data with AI chat interface
-- **Right Panel**: Overview, Statistics, and Comparison tabs
-
-### Chat Interface
-- Drag-and-drop file upload
-- Real-time AI responses
-- Typing indicators
-- Data preview tables
-- Download CSV functionality
-
-### Data Visualization
-- Statistical comparison between real and synthetic data
-- Data quality metrics
-- Distribution matching visualizations
-
-## 🔐 Authentication
-
-The app uses Supabase for authentication:
-- Email/password signup
-- OAuth providers (Google, GitHub, etc.)
-- Protected routes middleware
-- Session management
-
-## 📦 Building for Production
-
-### Frontend
 ```bash
 cd frontend
-npm run build
-npm start
+
+# Install dependencies
+npm install
+
+# Configure environment
+# Create .env.local with:
+# NEXT_PUBLIC_SUPABASE_URL=your_supabase_url
+# NEXT_PUBLIC_SUPABASE_ANON_KEY=your_anon_key
+# NEXT_PUBLIC_API_URL=http://localhost:8000
+
+# Run development server
+npm run dev
 ```
 
-### Backend
-```bash
-cd backend
-uvicorn main:app --host 0.0.0.0 --port 8000
+## 🔧 Environment Variables
+
+### Backend (.env)
 ```
+SUPABASE_URL=your_supabase_url
+SUPABASE_SERVICE_ROLE_KEY=your_service_role_key
+MISTRAL_API_KEY=your_mistral_api_key
+```
+
+### Frontend (.env.local)
+```
+NEXT_PUBLIC_SUPABASE_URL=your_supabase_url
+NEXT_PUBLIC_SUPABASE_ANON_KEY=your_anon_key
+NEXT_PUBLIC_API_URL=http://localhost:8000
+```
+
+## 📖 API Documentation
+
+Once the backend is running, visit:
+- **Swagger UI**: http://localhost:8000/docs
+- **ReDoc**: http://localhost:8000/redoc
+
+## 🔐 Security
+
+- Backend uses `SERVICE_ROLE_KEY` (bypasses RLS) - server-side only
+- Frontend uses `ANON_KEY` - respects Row Level Security
+- Signed URLs expire after 1 hour
+- Maximum upload size: 50MB
+
+## 📄 License
+
+MIT License - see [LICENSE](LICENSE) for details.
 
 ## 🤝 Contributing
 
 1. Fork the repository
-2. Create a feature branch
-3. Commit your changes
-4. Push to the branch
-5. Create a Pull Request
-
-## 📄 License
-
-This project is licensed under the MIT License.
-
-## 🙏 Acknowledgments
-
-- [SDV](https://github.com/sdv-dev/SDV) for synthetic data generation
-- [shadcn/ui](https://ui.shadcn.com/) for beautiful components
-- [Supabase](https://supabase.com/) for backend services
-
----
-
-**Made with ❤️ using Next.js and SDV**
+2. Create your feature branch (`git checkout -b feature/amazing-feature`)
+3. Commit your changes (`git commit -m 'Add amazing feature'`)
+4. Push to the branch (`git push origin feature/amazing-feature`)
+5. Open a Pull Request

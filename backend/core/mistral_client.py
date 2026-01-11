@@ -1,10 +1,14 @@
 import os
 import logging
 from typing import List, Dict
+from pathlib import Path
 from dotenv import load_dotenv
 import requests
 
-# Load environment variables from .env file
+# Load environment variables from root .env file (parent directory)
+env_path = Path(__file__).parent.parent.parent / '.env'
+load_dotenv(env_path)
+# Also try loading from current directory (for backward compatibility)
 load_dotenv()
 
 logger = logging.getLogger(__name__)

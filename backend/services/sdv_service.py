@@ -14,6 +14,26 @@ from core.supabase_client import STORAGE_BUCKETS
 
 logger = logging.getLogger(__name__)
 
+
+def build_sdv_config(intent: dict, dataset_meta: dict = None):
+    """Build clean SDV configuration from intent and dataset metadata."""
+    num_rows = intent["num_rows"]
+    model = intent["model"]
+
+    config = {
+        "num_rows": num_rows,
+        "model": model,
+    }
+
+    if dataset_meta:
+        config["source"] = "uploaded_dataset"
+        config["dataset_id"] = dataset_meta["id"]
+    else:
+        config["source"] = "schema_only"
+        config["schema"] = intent["schema"]
+
+    return config
+
 # Import SDV models with error handling
 try:
     from sdv.single_table import CTGANSynthesizer, GaussianCopulaSynthesizer
@@ -175,7 +195,7 @@ def run_sdv_generation_background(dataset_id, intent, job_id, user_id):
             logger.info(f"Successfully loaded dataset from storage: {df.shape}")
 
         # Extract parameters
-        num_rows = intent.get("num_rows") or intent.get("rows") or 5000
+        num_rows = intent.get("num_rows") or intent.get("rows")        # DO NOT use fallback defaults that override user intent\n        num_rows = intent.get(\"num_rows\") or intent.get(\"rows\")\n        if not num_rows:\n            raise Exception(f\"No num_rows specified in intent: {intent}. User request must specify row count.\")
         model_name = intent.get("model") or intent.get("model_preference")
 
         # 2: Select model

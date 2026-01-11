@@ -53,7 +53,7 @@ export default function AuthModal({ isOpen, onCloseAction, mode = 'signin' }: {
 
     try {
       if (!supabase) {
-        throw new Error('Authentication is not configured. Please check your Supabase environment variables.')
+        throw new Error('Authentication is not configured. Please ensure NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY are set in .env.local and restart the dev server.')
       }
 
       if (isSignUp) {
@@ -117,7 +117,7 @@ export default function AuthModal({ isOpen, onCloseAction, mode = 'signin' }: {
 
   const handleGoogleSignIn = async () => {
     if (!supabase) {
-      setError('Authentication is not configured. Please set Supabase env vars.')
+      setError('Authentication is not configured. Please ensure NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY are set in .env.local and restart the dev server.')
       return
     }
     const { error } = await supabase.auth.signInWithOAuth({

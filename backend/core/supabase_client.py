@@ -7,16 +7,21 @@ DO NOT expose this key to frontend - frontend should use anon key.
 import os
 import logging
 from typing import Optional
+from pathlib import Path
 from supabase import create_client, Client
 from dotenv import load_dotenv
 
-# Load environment variables
+# Load environment variables from root .env file (parent directory)
+env_path = Path(__file__).parent.parent.parent / '.env'
+load_dotenv(env_path)
+# Also try loading from current directory (for backward compatibility)
 load_dotenv()
 
 logger = logging.getLogger(__name__)
 
 # Get environment variables
-SUPABASE_URL: Optional[str] = os.getenv("SUPABASE_URL")
+# Fallback to NEXT_PUBLIC_SUPABASE_URL if SUPABASE_URL is not set (they have the same value)
+SUPABASE_URL: Optional[str] = os.getenv("SUPABASE_URL") or os.getenv("NEXT_PUBLIC_SUPABASE_URL")
 SUPABASE_SERVICE_ROLE_KEY: Optional[str] = os.getenv("SUPABASE_SERVICE_ROLE_KEY")
 
 # Validate required environment variables
