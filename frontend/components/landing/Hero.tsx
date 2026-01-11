@@ -21,12 +21,12 @@ export default function Hero() {
             className="text-center lg:text-left"
           >
             {/* Heading - Optimized for mobile readability */}
-            <h1 className="text-[2rem] sm:text-4xl md:text-5xl lg:text-6xl xl:text-7xl font-light tracking-wide text-white mb-5 sm:mb-5 lg:mb-7 leading-[1.3] sm:leading-[1.15]">
+            <h1 className="text-[2.5rem] sm:text-4xl md:text-5xl lg:text-6xl xl:text-7xl font-light tracking-wide text-white mb-5 sm:mb-5 lg:mb-7 leading-[1.3] sm:leading-[1.15]">
               Powering Physical AI with Realistic Synthetic Data
             </h1>
 
             {/* Subheading */}
-            <p className="text-base sm:text-base lg:text-lg text-[#999999] mb-8 sm:mb-10 lg:mb-12 mx-auto lg:mx-0 max-w-[600px] leading-[1.7]">
+            <p className="text-lg sm:text-base lg:text-lg text-[#999999] mb-8 sm:mb-10 lg:mb-12 mx-auto lg:mx-0 max-w-[600px] leading-[1.7]">
               DatraAI generates scalable, realistic simulation and synthetic data to train, test, and validate robots without costly real-world collection.
             </p>
 

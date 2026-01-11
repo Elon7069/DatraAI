@@ -38,9 +38,9 @@ export default function Navbar() {
     <motion.nav
       initial={{ y: -100 }}
       animate={{ y: 0 }}
-      className={`fixed top-0 left-0 right-0 z-50 transition-all duration-300 ${
+      className={`fixed top-0 left-0 right-0 z-50 transition-all duration-300 border-b border-[#1A1A1A] ${
         isScrolled
-          ? 'bg-black/80 backdrop-blur-xl border-b border-[#1A1A1A]'
+          ? 'bg-black/80 backdrop-blur-xl'
           : 'bg-transparent'
       }`}
     >
@@ -106,14 +106,16 @@ export default function Navbar() {
               </>
             )}
 
-            {/* Mobile Menu Button */}
-            <button
-              className="md:hidden p-1.5 sm:p-2 text-[#999999] hover:text-white transition-colors"
-              onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
-              aria-label="Toggle menu"
-            >
-              {isMobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
-            </button>
+            {/* Mobile Menu Button - Hidden when user is logged in */}
+            {!user && (
+              <button
+                className="md:hidden p-1.5 sm:p-2 text-[#999999] hover:text-white transition-colors"
+                onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
+                aria-label="Toggle menu"
+              >
+                {isMobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+              </button>
+            )}
           </div>
         </div>
       </div>
