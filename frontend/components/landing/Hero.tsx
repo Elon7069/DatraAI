@@ -20,12 +20,6 @@ export default function Hero() {
             transition={{ duration: 0.6 }}
             className="text-center lg:text-left"
           >
-            {/* Badge */}
-            <div className="inline-flex items-center gap-2 px-3.5 sm:px-4 py-2.5 rounded-full border border-[#252525] bg-[#0A0A0A] text-sm sm:text-sm font-medium mb-7 sm:mb-8">
-              <Sparkles className="w-4 h-4 text-[white]" />
-              <span className="text-[#999999]">AI-Powered Synthetic Data</span>
-            </div>
-
             {/* Heading - Optimized for mobile readability */}
             <h1 className="text-[2rem] sm:text-4xl md:text-5xl lg:text-6xl xl:text-7xl font-light tracking-wide text-white mb-5 sm:mb-5 lg:mb-7 leading-[1.3] sm:leading-[1.15]">
               Powering Physical AI with Realistic Synthetic Data
