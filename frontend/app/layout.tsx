@@ -6,21 +6,26 @@ import { Toaster } from 'sonner'
 import './globals.css'
 
 export const metadata: Metadata = {
-  title: 'DatraAI - Simulation-First Robotics Data',
-  description: 'Train robots faster with simulation-first data. Reduce real-world robot experiments using realistic simulation.',
+  title: 'DatraAI - Train Robots Faster with Simulation-First Data',
+  description: 'Generate scalable, realistic simulation data to train, test, and validate robots without costly real-world collection. Reduce experiments by 10x. Book a demo.',
   icons: {
-    icon: [
-      { url: '/logo.png', sizes: '192x192', type: 'image/png' },
-      { url: '/logo.png', sizes: '512x512', type: 'image/png' },
-    ],
+    icon: '/logo.png',
     shortcut: '/logo.png',
-    apple: { url: '/logo.png', sizes: '180x180' },
+    apple: '/logo.png',
   },
   openGraph: {
-    title: 'DatraAI - Simulation-First Robotics Data',
-    description: 'Train robots faster with simulation-first data. Reduce real-world robot experiments using realistic simulation.',
+    title: 'DatraAI - Train Robots Faster with Simulation-First Data',
+    description: 'Generate scalable, realistic simulation data to train, test, and validate robots without costly real-world collection.',
     images: ['/logo.png'],
+    siteName: 'DatraAI',
+    type: 'website',
   },
+  twitter: {
+    card: 'summary',
+    title: 'DatraAI - Simulation-First Robotics Data',
+    description: 'Train robots faster with simulation-first data. Reduce real-world experiments by 10x.',
+  },
+  metadataBase: new URL('https://www.datraai.com'),
 }
 
 export default function RootLayout({
