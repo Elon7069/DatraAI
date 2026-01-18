@@ -57,7 +57,8 @@ async def root():
 
 @app.get("/health")
 async def health_check():
-    return {"status": "healthy"}
+    """Health check endpoint for Render"""
+    return {"status": "healthy", "service": "datraai-backend"}
 
 
 if __name__ == "__main__":

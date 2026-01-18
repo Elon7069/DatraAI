@@ -6,16 +6,19 @@ import { Toaster } from 'sonner'
 import './globals.css'
 
 export const metadata: Metadata = {
-  title: 'DatraAI - AI-Powered Synthetic Data Generation',
-  description: 'Generate privacy-safe synthetic data in seconds with advanced AI models. Perfect for testing, analytics, and privacy compliance.',
+  title: 'DatraAI - Simulation-First Robotics Data',
+  description: 'Train robots faster with simulation-first data. Reduce real-world robot experiments using realistic simulation.',
   icons: {
-    icon: '/logo.png',
+    icon: [
+      { url: '/logo.png', sizes: '192x192', type: 'image/png' },
+      { url: '/logo.png', sizes: '512x512', type: 'image/png' },
+    ],
     shortcut: '/logo.png',
-    apple: '/logo.png',
+    apple: { url: '/logo.png', sizes: '180x180' },
   },
   openGraph: {
-    title: 'DatraAI - AI-Powered Synthetic Data Generation',
-    description: 'Generate privacy-safe synthetic data in seconds with advanced AI models.',
+    title: 'DatraAI - Simulation-First Robotics Data',
+    description: 'Train robots faster with simulation-first data. Reduce real-world robot experiments using realistic simulation.',
     images: ['/logo.png'],
   },
 }
@@ -27,6 +30,10 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en" className="dark" suppressHydrationWarning>
+      <head>
+        <link rel="icon" href="/logo.png" type="image/png" sizes="any" />
+        <link rel="apple-touch-icon" href="/logo.png" />
+      </head>
       <body className={GeistSans.className}>
         <ServiceWorkerUnregister />
         <AuthProvider>
